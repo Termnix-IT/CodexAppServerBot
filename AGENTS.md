@@ -3,20 +3,20 @@
 ## Project Overview
 
 - This repository is for a personal Discord Bot that uses CodexAppServer as a development assistant.
-- The project has an initial MVP implementation for Discord-driven Codex proposal, approval, patch application, command execution, and revision flows.
-- The agreed design is documented in `設計メモ.md`.
+- The project has an initial MVP implementation for Discord-driven Codex proposal, approval, patch application, command execution, revision, task status/log inspection, and fixed-workspace folder operations.
+- `設計メモ.md` is an uncommitted roadmap note for future implementation ideas, not the source of truth for implemented behavior.
 - User-facing discussion and documentation should be Japanese by default.
 - Keep code, commands, paths, API names, JSON keys, package names, and other technical identifiers in English.
 
 ## Current Repository State
 
-- `設計メモ.md`: design notes and MVP specification.
+- `設計メモ.md`: local roadmap notes for remaining/future work. It is intentionally not part of the current commit set.
 - `README.md`: project overview, setup, environment variables, and local operation notes.
 - `.env.example`: local environment variable template. Do not commit `.env`.
 - `package.json`, `pnpm-workspace.yaml`, and `tsconfig.base.json`: workspace-level TypeScript project setup.
 - `packages/shared/`: shared TypeScript types and zod schemas.
-- `apps/codex-gateway/`: Fastify API, SQLite repository, Codex stdio transport, proposal generation, patch application, and allowlisted command execution.
-- `apps/discord-bot/`: Discord slash command, approval buttons, revise modal, and Gateway client.
+- `apps/codex-gateway/`: Fastify API, SQLite repository, Codex stdio transport, proposal generation, patch application, allowlisted command execution, task logs/status, and workspace tree/project-folder APIs.
+- `apps/discord-bot/`: Discord slash commands, approval buttons, revise modal, workspace commands, and Gateway client.
 
 ## Stack
 
@@ -42,11 +42,11 @@ packages/
 ```
 
 - `apps/discord-bot/`: Discord commands, interactions, and message formatting.
-- `apps/discord-bot/src/commands/codex.ts`: `/codex propose` slash command definition.
+- `apps/discord-bot/src/commands/codex.ts`: `/codex propose`, `/codex status`, `/codex logs`, `/codex workspace`, and `/codex workspace-create` slash command definitions.
 - `apps/discord-bot/src/gateway/client.ts`: typed HTTP client for the Gateway API.
 - `apps/discord-bot/src/interactions/approvalButtons.ts`: Discord approval button custom IDs and approval API calls.
 - `apps/discord-bot/src/env.ts`: loads `.env` by walking up parent directories from the package cwd.
-- `apps/codex-gateway/`: task API, approval state, SQLite storage, Codex transport, patch application, command execution.
+- `apps/codex-gateway/`: task API, approval state, SQLite storage, Codex transport, patch application, command execution, workspace tree, and workspace project-folder creation.
 - `apps/codex-gateway/src/codex/`: Codex transport interface and `stdio` implementation.
 - `apps/codex-gateway/src/codex/proposalService.ts`: creates read-only Codex proposal turns and extracts diff/code blocks into proposals.
 - `apps/codex-gateway/src/patch/applyPatch.ts`: applies approved unified diffs with `git apply --check` followed by `git apply`.
@@ -60,8 +60,9 @@ packages/
 - MVP transport should use `codex app-server --listen stdio://` via child process.
 - Docker-oriented future transport should support `ws://` Codex app-server connections.
 - Keep Codex transport behind an interface so `stdio` and `ws` can be swapped by config.
-- Initial workspace support is one fixed repo with `WORKSPACE_ID=default`.
-- Preserve an extension path for multiple workspaces via `workspace_id` or `project_alias`.
+- Initial workspace support is one fixed workspace root with `WORKSPACE_ID=default` and `WORKSPACE_PATH`.
+- New work should stay under the fixed workspace root. `/codex workspace-create` may create project folders directly under that root.
+- Preserve an extension path for multiple project folders via `project_alias`, but do not allow arbitrary paths.
 - Gateway and Bot run from package directories during `pnpm --filter ... dev`, so `.env` loading must continue to work from nested cwd.
 
 ## Safety And Approval Rules
@@ -77,13 +78,14 @@ packages/
 - Proposed command execution must only happen after the proposal has been applied.
 - Revise should reject the previous proposal and create a new `waiting_approval` proposal from the additional instruction.
 - `Approve Patch & Test` must apply the patch first, then run only the proposal commands accepted by `COMMAND_ALLOWLIST`.
+- Empty patch proposals must not expose patch approval buttons, and the Gateway must reject patch approval for proposals without patch text.
+- Workspace folder creation must remain constrained to safe project names under `WORKSPACE_PATH`.
 
 ## Coding Conventions
 
 - Use English names for executable/imported code files, modules, scripts, config files, and build files.
 - Prefer Japanese names for reference documents meant primarily for the user, such as `設計メモ.md`.
 - Keep technical identifiers inside Japanese documents in their original English form.
-- Avoid introducing implementation frameworks or dependencies that contradict `設計メモ.md` without updating the design first.
 - Keep Discord-visible user text Japanese unless there is a clear reason to use English command/API identifiers.
 
 ## Key Commands
@@ -103,16 +105,21 @@ GET /health
 GET /codex/health
 ```
 
-Main Discord command:
+Main Discord commands:
 
 ```text
 /codex propose
+/codex status
+/codex logs
+/codex workspace
+/codex workspace-create
 ```
 
 ## Agent Workflow Notes
 
-- Treat `設計メモ.md` as the source of truth for product intent, but prefer current source code for implemented behavior.
-- If implementation choices change, update `設計メモ.md`, `README.md`, and this file together.
+- Treat current source code and `README.md` as the source of truth for implemented behavior.
+- Treat `設計メモ.md` as a local roadmap note for future work. Do not assume it describes shipped behavior.
+- If implemented behavior changes, update `README.md` and this file together. Update `設計メモ.md` only when future-work planning changes.
 - Before editing, check `git status --short` and preserve unrelated user changes.
 - Do not commit, push, install dependencies, or run network-dependent setup unless the user asks or approves.
 - Never print `.env` or Discord token values in chat or logs.

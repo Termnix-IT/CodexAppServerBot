@@ -40,11 +40,11 @@ export const codexCommand = new SlashCommandBuilder()
   .addSubcommand((subcommand) =>
     subcommand
       .setName("workspace")
-      .setDescription("現在の workspace の folder 状況を確認します。")
+      .setDescription("現在の workspace のフォルダ状況を確認します。")
       .addIntegerOption((option) =>
         option
           .setName("depth")
-          .setDescription("表示する directory depth。既定値は 2、最大 4")
+          .setDescription("表示するフォルダ階層。既定値は 2、最大 4")
           .setRequired(false)
           .setMinValue(0)
           .setMaxValue(4)
@@ -53,11 +53,11 @@ export const codexCommand = new SlashCommandBuilder()
   .addSubcommand((subcommand) =>
     subcommand
       .setName("workspace-create")
-      .setDescription("固定 workspace 直下に作業用 folder を作成します。")
+      .setDescription("固定 workspace 直下に作業用フォルダを作成します。")
       .addStringOption((option) =>
         option
           .setName("name")
-          .setDescription("作成する folder 名。英数字、hyphen、underscore のみ")
+          .setDescription("作成するフォルダ名。英数字、ハイフン、アンダースコアのみ")
           .setRequired(true)
           .setMinLength(1)
           .setMaxLength(64)

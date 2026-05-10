@@ -35,11 +35,11 @@ export function buildApprovalActionRow(
     row.addComponents(
       new ButtonBuilder()
         .setCustomId(buildApprovalCustomId("ap", taskId, proposalId))
-        .setLabel("Approve Patch")
+        .setLabel("Patch を適用")
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId(buildApprovalCustomId("apt", taskId, proposalId))
-        .setLabel("Approve Patch & Test")
+        .setLabel("Patch 適用 & Test")
         .setStyle(ButtonStyle.Primary)
     );
   }
@@ -47,11 +47,11 @@ export function buildApprovalActionRow(
   return row.addComponents(
     new ButtonBuilder()
       .setCustomId(buildApprovalCustomId("rj", taskId, proposalId))
-      .setLabel("Reject")
+      .setLabel("却下")
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(buildApprovalCustomId("rv", taskId, proposalId))
-      .setLabel("Revise")
+      .setLabel("修正依頼")
       .setStyle(ButtonStyle.Secondary)
   );
 }
@@ -99,15 +99,15 @@ export async function handleApprovalButton(
           "Patch を適用し、command を実行しました。",
           "",
           `Task: \`${commandResponse.task.id}\``,
-          `Task status: \`${commandResponse.task.status}\``,
-          `Proposal status: \`${commandResponse.proposal.status}\``,
+          `Task 状態: \`${commandResponse.task.status}\``,
+          `Proposal 状態: \`${commandResponse.proposal.status}\``,
           "",
-          "Patch output:",
+          "Patch 適用結果:",
           "```text",
           truncateForCodeBlock(applyResponse.output, 700),
           "```",
           "",
-          "Command results:",
+          "Command 実行結果:",
           "```text",
           truncateForCodeBlock(formatCommandResults(commandResponse.results), 1200),
           "```"
@@ -121,10 +121,10 @@ export async function handleApprovalButton(
         "Patch を適用しました。",
         "",
         `Task: \`${applyResponse.task.id}\``,
-        `Task status: \`${applyResponse.task.status}\``,
-        `Proposal status: \`${applyResponse.proposal.status}\``,
+        `Task 状態: \`${applyResponse.task.status}\``,
+        `Proposal 状態: \`${applyResponse.proposal.status}\``,
         "",
-        "Output:",
+        "出力:",
         "```text",
         truncateForCodeBlock(applyResponse.output, 1200),
         "```"
@@ -135,12 +135,12 @@ export async function handleApprovalButton(
 
   await interaction.editReply({
     content: [
-      "Approval を記録しました。",
+      "承認操作を記録しました。",
       "",
-      `Action: \`${response.approval.action}\``,
+      `操作: \`${response.approval.action}\``,
       `Task: \`${response.task.id}\``,
-      `Task status: \`${response.task.status}\``,
-      `Proposal status: \`${response.proposal.status}\``,
+      `Task 状態: \`${response.task.status}\``,
+      `Proposal 状態: \`${response.proposal.status}\``,
       "",
       actionFollowUpMessage(response.approval.action)
     ].join("\n")
@@ -181,7 +181,7 @@ function actionFollowUpMessage(action: ApprovalAction): string {
     case "approve_patch_and_test":
       return "Patch を適用して command を実行します。";
     case "reject":
-      return "この proposal は rejected になりました。workspace には何も適用しません。";
+      return "この proposal は却下されました。workspace には何も適用しません。";
     case "revise":
       return "追加指示をもとに proposal を作り直します。";
   }
@@ -194,7 +194,7 @@ export async function handleReviseModal(
   const parsed = parseReviseModalCustomId(interaction.customId);
   if (!parsed) {
     await interaction.reply({
-      content: "不正な revise modal です。",
+      content: "不正な修正依頼 modal です。",
       ephemeral: true
     });
     return;
@@ -210,21 +210,21 @@ export async function handleReviseModal(
 
   await interaction.editReply({
     content: [
-      "Revise proposal を作成しました。",
+      "修正版 proposal を作成しました。",
       "",
       `Task: \`${response.task.id}\``,
-      `Rejected proposal: \`${response.rejectedProposal.id}\``,
-      `New proposal: \`${response.proposal.id}\``,
+      `却下した proposal: \`${response.rejectedProposal.id}\``,
+      `新しい proposal: \`${response.proposal.id}\``,
       "",
-      "Summary:",
+      "概要:",
       response.proposal.summary,
       "",
-      "Diff:",
+      "差分:",
       "```diff",
       truncateForCodeBlock(response.proposal.patchText || "diff は検出されませんでした。", 1200),
       "```",
       "",
-      "新しい proposal を承認する場合は下の button を選択してください。"
+      "新しい proposal を承認する場合は下のボタンを選択してください。"
     ].join("\n"),
     components: [buildApprovalActionRow(response.task.id, response.proposal.id, hasPatchText(response.proposal.patchText))]
   });
@@ -241,7 +241,7 @@ function buildReviseModal(taskId: string, proposalId: string): ModalBuilder {
 
   return new ModalBuilder()
     .setCustomId(`${REVISE_MODAL_PREFIX}:${taskId}:${proposalId}`)
-    .setTitle("Revise Codex Proposal")
+    .setTitle("Codex proposal の修正依頼")
     .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(promptInput));
 }
 
@@ -263,7 +263,7 @@ function formatCommandResults(
   results: Array<{ command: string; exitCode: number; stdout: string; stderr: string; durationMs: number }>
 ): string {
   if (results.length === 0) {
-    return "No proposed commands.";
+    return "提案された command はありません。";
   }
 
   return results
@@ -279,7 +279,7 @@ function truncateForCodeBlock(value: string, maxLength: number): string {
     return value;
   }
 
-  return `${value.slice(0, maxLength - 40)}\n... output truncated in Discord preview ...`;
+  return `${value.slice(0, maxLength - 40)}\n... Discord 表示用に出力を省略しました ...`;
 }
 
 function hasPatchText(patchText: string): boolean {

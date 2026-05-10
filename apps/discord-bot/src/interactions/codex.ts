@@ -82,16 +82,16 @@ async function handleStatusCommand({
   const response = await gatewayClient.getTask(taskId);
   await interaction.editReply({
     content: [
-      "Task status を取得しました。",
+      "Task の状態を取得しました。",
       "",
       `Task ID: \`${response.task.id}\``,
       `Mode: \`${response.task.mode}\``,
-      `Status: \`${response.task.status}\``,
+      `状態: \`${response.task.status}\``,
       `Workspace: \`${response.task.workspaceId}\``,
-      `Created: \`${response.task.createdAt}\``,
-      `Updated: \`${response.task.updatedAt}\``,
+      `作成日時: \`${response.task.createdAt}\``,
+      `更新日時: \`${response.task.updatedAt}\``,
       "",
-      "Prompt:",
+      "依頼内容:",
       "```text",
       truncateForDiscordCodeBlock(response.task.prompt, 800),
       "```",
@@ -115,7 +115,7 @@ async function handleLogsCommand({
   const response = await gatewayClient.listTaskLogs(taskId);
   await interaction.editReply({
     content: [
-      "Task logs を取得しました。",
+      "Task log を取得しました。",
       "",
       `Task ID: \`${taskId}\``,
       "",
@@ -138,13 +138,13 @@ async function handleWorkspaceCommand({
   const response = await gatewayClient.getWorkspaceTree({ depth, maxEntries: 120 });
   await interaction.editReply({
     content: [
-      "Workspace tree を取得しました。",
+      "Workspace のフォルダ状況を取得しました。",
       "",
       `Path: \`${response.workspacePath}\``,
-      `Depth: \`${response.maxDepth}\``,
-      response.truncated ? `Entries: \`${response.maxEntries}+\` (truncated)` : `Entries: \`${countWorkspaceEntries(response.entries)}\``,
+      `表示階層: \`${response.maxDepth}\``,
+      response.truncated ? `項目数: \`${response.maxEntries}+\` (省略あり)` : `項目数: \`${countWorkspaceEntries(response.entries)}\``,
       "",
-      "Tree:",
+      "一覧:",
       "```text",
       truncateForDiscordCodeBlock(formatWorkspaceTree(response.entries), 1600),
       "```"
@@ -163,13 +163,13 @@ async function handleWorkspaceCreateCommand({
   const response = await gatewayClient.createWorkspaceProject({ name });
   await interaction.editReply({
     content: [
-      "Workspace project folder を作成しました。",
+      "Workspace project フォルダを作成しました。",
       "",
       `Name: \`${response.projectName}\``,
-      `Relative path: \`${response.relativePath}\``,
+      `相対 path: \`${response.relativePath}\``,
       `Workspace: \`${response.workspacePath}\``,
       "",
-      "次に `/codex workspace` で folder 状況を確認できます。"
+      "次に `/codex workspace` でフォルダ状況を確認できます。"
     ].join("\n")
   });
 }
@@ -178,8 +178,8 @@ function formatProposalMessage(taskId: string, proposalId: string, summary: stri
   const hasPatch = hasPatchText(patchText);
   const diffPreview = hasPatch ? truncateForDiscordCodeBlock(patchText, 1200) : "diff は検出されませんでした。";
   const followUp = hasPatch
-    ? "承認する場合は下の button を選択してください。"
-    : "適用可能な diff がないため、Reject または Revise を選択してください。";
+    ? "承認する場合は下のボタンを選択してください。"
+    : "適用可能な diff がないため、「却下」または「修正依頼」を選択してください。";
 
   return [
     "Codex proposal を作成しました。",
@@ -187,10 +187,10 @@ function formatProposalMessage(taskId: string, proposalId: string, summary: stri
     `Task ID: \`${taskId}\``,
     `Proposal ID: \`${proposalId}\``,
     "",
-    "Summary:",
+    "概要:",
     summary,
     "",
-    "Diff:",
+    "差分:",
     "```diff",
     diffPreview,
     "```",
@@ -204,12 +204,12 @@ function truncateForDiscordCodeBlock(value: string, maxLength: number): string {
     return value;
   }
 
-  return `${value.slice(0, maxLength - 40)}\n... diff truncated in Discord preview ...`;
+  return `${value.slice(0, maxLength - 40)}\n... Discord 表示用に diff を省略しました ...`;
 }
 
 function formatProposalStatusList(proposals: Proposal[]): string {
   if (proposals.length === 0) {
-    return "No proposals.";
+    return "proposal はありません。";
   }
 
   return proposals
@@ -217,7 +217,7 @@ function formatProposalStatusList(proposals: Proposal[]): string {
       [
         `id=${proposal.id}`,
         `status=${proposal.status}`,
-        `patch=${proposal.patchText.trim() ? "yes" : "no"}`,
+        `patch=${proposal.patchText.trim() ? "あり" : "なし"}`,
         `commands=${proposal.proposedCommands.length}`,
         `updated=${proposal.updatedAt}`
       ].join(" ")
@@ -227,7 +227,7 @@ function formatProposalStatusList(proposals: Proposal[]): string {
 
 function formatTaskLogs(logs: TaskLog[]): string {
   if (logs.length === 0) {
-    return "No logs.";
+    return "log はありません。";
   }
 
   return logs
@@ -238,7 +238,7 @@ function formatTaskLogs(logs: TaskLog[]): string {
 
 function formatWorkspaceTree(entries: WorkspaceTreeEntry[]): string {
   if (entries.length === 0) {
-    return "Workspace is empty.";
+    return "workspace は空です。";
   }
 
   return entries.map((entry) => formatWorkspaceTreeEntry(entry, "")).join("\n");
