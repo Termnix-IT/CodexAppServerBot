@@ -376,7 +376,7 @@ function formatProposalMessage(
     diffPreview,
     "```",
     "",
-    "承認する場合は下のボタンで Codex に実装を依頼してください。"
+    "通常はこのまま `実装を依頼` を押してください。必要なら `修正依頼` で方針を調整できます。"
   ].join("\n");
 }
 

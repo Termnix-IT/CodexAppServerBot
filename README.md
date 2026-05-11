@@ -80,6 +80,8 @@ Discord に summary を表示
 
 通常フローでは `実装を依頼` で承認済み proposal の元 prompt を Codex に渡し、Codex が workspace 内で必要な編集と検証を行います。旧 patch proposal 用の patch apply / allowlist command API は互換用に残しています。
 
+スマホ操作では `/codex propose` を起点にするのが基本です。通常は `実装を依頼`、実装後は `Diff 確認` / `追加修正` / `Export plan` の button だけで進めます。`/codex diff`, `/codex logs`, `/codex proposal`, `/codex export-plan` は必要な時だけ使う補助 command です。
+
 ## Planned Stack
 
 ```text
@@ -249,6 +251,7 @@ WORKSPACE_PATH               patch apply / command execution target repo
 REQUIRE_WORKSPACE_PATH_EXISTS true にすると Gateway 起動時に WORKSPACE_PATH の存在と directory であることを検査
 DATABASE_PATH                SQLite database path
 EXPORT_TARGETS               comma-separated export targets, example: main=C:\path\to\repo
+DEFAULT_EXPORT_TARGET        optional default target label used by the post-implementation Export plan button
 CODEX_TRANSPORT              stdio or ws (default: stdio)
 CODEX_COMMAND                codex command path/name
 CODEX_APP_SERVER_WS_URL      CODEX_TRANSPORT=ws の接続先 URL

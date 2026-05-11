@@ -27,7 +27,7 @@ export async function handleInteraction({
   config
 }: HandleInteractionOptions): Promise<void> {
   if (interaction.isButton() && isApprovalButton(interaction.customId)) {
-    await handleApprovalButton(interaction, gatewayClient);
+    await handleApprovalButton(interaction, gatewayClient, config);
     return;
   }
 
@@ -37,7 +37,7 @@ export async function handleInteraction({
   }
 
   if (interaction.isButton() && isPostImplementationButton(interaction.customId)) {
-    await handlePostImplementationButton(interaction, gatewayClient);
+    await handlePostImplementationButton(interaction, gatewayClient, config);
     return;
   }
 

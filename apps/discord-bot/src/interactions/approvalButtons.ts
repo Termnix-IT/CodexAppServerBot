@@ -9,6 +9,8 @@ import {
   type ModalSubmitInteraction
 } from "discord.js";
 import type { ApprovalAction } from "@codex-app-server-bot/shared";
+import type { RunImplementationResponse } from "@codex-app-server-bot/shared";
+import type { BotConfig } from "../config.js";
 import type { GatewayClient } from "../gateway/client.js";
 
 const CUSTOM_ID_PREFIX = "codex";
@@ -89,7 +91,8 @@ export function isPostImplementationReviseModal(customId: string): boolean {
 
 export async function handleApprovalButton(
   interaction: ButtonInteraction,
-  gatewayClient: GatewayClient
+  gatewayClient: GatewayClient,
+  config: BotConfig
 ): Promise<void> {
   const parsed = parseApprovalCustomId(interaction.customId);
   if (!parsed) {
@@ -116,25 +119,8 @@ export async function handleApprovalButton(
   if (response.approval.action === "approve_implementation") {
     const implementationResponse = await gatewayClient.runImplementation(parsed.taskId, parsed.proposalId);
     await interaction.editReply({
-      content: [
-        "Codex に実装を依頼しました。",
-        "",
-        `Task: \`${implementationResponse.task.id}\``,
-        `Task 状態: \`${implementationResponse.task.status}\``,
-        `Proposal 状態: \`${implementationResponse.proposal.status}\``,
-        "",
-        "変更ファイル:",
-        "```text",
-        truncateForCodeBlock(formatChangedFiles(implementationResponse.changedFiles), 500),
-        "```",
-        "",
-        "実装結果:",
-        "```text",
-        truncateForCodeBlock(implementationResponse.output, 1600),
-        "```"
-      ].join("\n")
-      ,
-      components: [buildPostImplementationActionRow(implementationResponse.task.id, implementationResponse.proposal.id)]
+      content: formatImplementationCompleteMessage(implementationResponse),
+      components: [buildPostImplementationActionRow(implementationResponse.task, config)]
     });
     return;
   }
@@ -209,22 +195,37 @@ export function buildExportApprovalActionRow(exportPlanId: string): ActionRowBui
   );
 }
 
-function buildPostImplementationActionRow(taskId: string, proposalId: string): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+function buildPostImplementationActionRow(
+  task: { id: string; projectAlias?: string | undefined },
+  config: BotConfig
+): ActionRowBuilder<ButtonBuilder> {
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
-      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:df:${taskId}:${proposalId}`)
+      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:df:${task.id}`)
       .setLabel("Diff 確認")
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
-      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:rv:${taskId}:${proposalId}`)
+      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:rv:${task.id}`)
       .setLabel("追加修正")
       .setStyle(ButtonStyle.Primary)
   );
+
+  if (task.projectAlias && config.defaultExportTarget) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:ex:${task.id}`)
+        .setLabel("Export plan")
+        .setStyle(ButtonStyle.Success)
+    );
+  }
+
+  return row;
 }
 
 export async function handlePostImplementationButton(
   interaction: ButtonInteraction,
-  gatewayClient: GatewayClient
+  gatewayClient: GatewayClient,
+  config: BotConfig
 ): Promise<void> {
   const parsed = parsePostImplementationCustomId(interaction.customId);
   if (!parsed) {
@@ -236,7 +237,39 @@ export async function handlePostImplementationButton(
   }
 
   if (parsed.action === "revise") {
-    await interaction.showModal(buildPostImplementationReviseModal(parsed.taskId, parsed.proposalId));
+    await interaction.showModal(buildPostImplementationReviseModal(parsed.taskId));
+    return;
+  }
+
+  if (parsed.action === "export") {
+    await interaction.deferReply({ ephemeral: true });
+    const task = (await gatewayClient.getTask(parsed.taskId)).task;
+    if (!task.projectAlias || !config.defaultExportTarget) {
+      await interaction.editReply({
+        content: "Export plan を作成できません。project または DEFAULT_EXPORT_TARGET が未設定です。"
+      });
+      return;
+    }
+
+    const response = await gatewayClient.createExportPlan({
+      project: task.projectAlias,
+      target: config.defaultExportTarget,
+      requestedBy: interaction.user.id
+    });
+    await interaction.editReply({
+      content: [
+        "Export plan を作成しました。実行はまだ行いません。",
+        "",
+        `Export plan ID: \`${response.exportPlanId}\``,
+        `Project: \`${response.projectName}\``,
+        `Target label: \`${response.targetLabel}\``,
+        `Files: \`${response.totalFiles}\``,
+        `Conflicts: \`${response.targetPreview?.conflictFiles.length ?? 0}\``,
+        "",
+        "適用する場合は下のボタンで明示承認してください。"
+      ].join("\n"),
+      components: [buildExportApprovalActionRow(response.exportPlanId)]
+    });
     return;
   }
 
@@ -359,22 +392,25 @@ function parseExportApprovalCustomId(customId: string):
 
 function parsePostImplementationCustomId(customId: string):
   | {
-      action: "diff" | "revise";
+      action: "diff" | "revise" | "export";
       taskId: string;
-      proposalId: string;
     }
   | undefined {
-  const [prefix, actionCode, taskId, proposalId] = customId.split(":");
-  if (prefix !== POST_IMPLEMENTATION_CUSTOM_ID_PREFIX || !taskId || !proposalId) {
+  const [prefix, actionCode, taskId] = customId.split(":");
+  if (prefix !== POST_IMPLEMENTATION_CUSTOM_ID_PREFIX || !taskId) {
     return undefined;
   }
 
   if (actionCode === "df") {
-    return { action: "diff", taskId, proposalId };
+    return { action: "diff", taskId };
   }
 
   if (actionCode === "rv") {
-    return { action: "revise", taskId, proposalId };
+    return { action: "revise", taskId };
+  }
+
+  if (actionCode === "ex") {
+    return { action: "export", taskId };
   }
 
   return undefined;
@@ -531,7 +567,7 @@ function buildReviseModal(taskId: string, proposalId: string): ModalBuilder {
     .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(promptInput));
 }
 
-function buildPostImplementationReviseModal(taskId: string, proposalId: string): ModalBuilder {
+function buildPostImplementationReviseModal(taskId: string): ModalBuilder {
   const promptInput = new TextInputBuilder()
     .setCustomId(REVISE_PROMPT_INPUT_ID)
     .setLabel("追加修正の内容")
@@ -541,7 +577,7 @@ function buildPostImplementationReviseModal(taskId: string, proposalId: string):
     .setRequired(true);
 
   return new ModalBuilder()
-    .setCustomId(`${POST_IMPLEMENTATION_REVISE_MODAL_PREFIX}:${taskId}:${proposalId}`)
+    .setCustomId(`${POST_IMPLEMENTATION_REVISE_MODAL_PREFIX}:${taskId}`)
     .setTitle("実装後の追加修正")
     .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(promptInput));
 }
@@ -563,15 +599,31 @@ function parseReviseModalCustomId(customId: string):
 function parsePostImplementationReviseModalCustomId(customId: string):
   | {
       taskId: string;
-      proposalId: string;
     }
   | undefined {
-  const [prefix, taskId, proposalId] = customId.split(":");
-  if (prefix !== POST_IMPLEMENTATION_REVISE_MODAL_PREFIX || !taskId || !proposalId) {
+  const [prefix, taskId] = customId.split(":");
+  if (prefix !== POST_IMPLEMENTATION_REVISE_MODAL_PREFIX || !taskId) {
     return undefined;
   }
 
-  return { taskId, proposalId };
+  return { taskId };
+}
+
+function formatImplementationCompleteMessage(response: RunImplementationResponse): string {
+  return [
+    "実装が完了しました。",
+    "",
+    `Task: \`${response.task.id}\``,
+    `Project: \`${response.task.projectAlias ?? "root"}\``,
+    `状態: \`${response.task.status}\``,
+    "",
+    "変更ファイル:",
+    "```text",
+    truncateForCodeBlock(formatChangedFiles(response.changedFiles), 500),
+    "```",
+    "",
+    "詳細は `Diff 確認` または `/codex logs` で確認できます。"
+  ].join("\n");
 }
 
 function formatCommandResults(
@@ -589,12 +641,14 @@ function formatCommandResults(
     .join("\n\n");
 }
 
-function formatChangedFiles(changedFiles: string[]): string {
+function formatChangedFiles(changedFiles: string[], maxFiles = 5): string {
   if (changedFiles.length === 0) {
     return "変更ファイルは報告されませんでした。";
   }
 
-  return changedFiles.join("\n");
+  const visibleFiles = changedFiles.slice(0, maxFiles);
+  const suffix = changedFiles.length > maxFiles ? `\n... 他 ${changedFiles.length - maxFiles} 件` : "";
+  return `${visibleFiles.join("\n")}${suffix}`;
 }
 
 function truncateForCodeBlock(value: string, maxLength: number): string {

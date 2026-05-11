@@ -113,6 +113,7 @@ packages/
 - `REQUIRE_WORKSPACE_PATH_EXISTS=true`: optional Gateway startup check that requires `WORKSPACE_PATH` to exist and be a directory.
 - `CODEX_TRANSPORT=stdio|ws`: selects child-process stdio or WebSocket Codex app-server transport.
 - `EXPORT_TARGETS=label=path,...`: fixed export target allowlist used by `/codex export-plan` approval flow.
+- `DEFAULT_EXPORT_TARGET=<label>`: optional Bot default target label used by the post-implementation Export plan button.
 
 Gateway smoke checks:
 
