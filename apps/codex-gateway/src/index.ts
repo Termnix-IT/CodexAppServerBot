@@ -1,5 +1,6 @@
 import { loadConfig } from "./config.js";
 import { CodexAnswerService } from "./codex/answerService.js";
+import { CodexImplementationService } from "./codex/implementationService.js";
 import { CodexProposalService } from "./codex/proposalService.js";
 import { StdioCodexTransport } from "./codex/stdioTransport.js";
 import { WsCodexTransport } from "./codex/wsTransport.js";
@@ -24,10 +25,16 @@ const proposalService = new CodexProposalService({
   workspacePath: config.workspacePath,
   turnTimeoutMs: config.codexTurnTimeoutMs
 });
+const implementationService = new CodexImplementationService({
+  transport: codexTransport,
+  workspacePath: config.workspacePath,
+  turnTimeoutMs: config.codexTurnTimeoutMs
+});
 const server = buildServer({
   repository,
   codexTransport,
   answerService,
+  implementationService,
   proposalService,
   workspacePath: config.workspacePath,
   commandAllowlist: config.commandAllowlist,

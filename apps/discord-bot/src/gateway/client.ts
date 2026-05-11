@@ -8,8 +8,10 @@ import {
   CreateTaskResponseSchema,
   ErrorResponseSchema,
   GenerateAnswerResponseSchema,
+  GetTaskDiffResponseSchema,
   GetProposalResponseSchema,
   RunProposalCommandsResponseSchema,
+  RunImplementationResponseSchema,
   ReviseProposalResponseSchema,
   GetTaskResponseSchema,
   ListTaskLogsResponseSchema,
@@ -22,11 +24,13 @@ import {
   type CreateExportPlanResponse,
   type ApplyProposalResponse,
   type RunProposalCommandsResponse,
+  type RunImplementationResponse,
   type ReviseProposalResponse,
   type CreateTaskRequest,
   type CreateProposalResponse,
   type CreateTaskResponse,
   type GenerateAnswerResponse,
+  type GetTaskDiffResponse,
   type GetProposalResponse,
   type GetTaskResponse,
   type ListTaskLogsResponse,
@@ -158,6 +162,21 @@ export class GatewayClient {
     return ListTaskLogsResponseSchema.parse(body);
   }
 
+  async getTaskDiff(taskId: string): Promise<GetTaskDiffResponse> {
+    const response = await fetch(new URL(`/tasks/${taskId}/diff`, this.baseUrl));
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return GetTaskDiffResponseSchema.parse(body);
+  }
+
   async getWorkspaceTree(input: { depth?: number; maxEntries?: number } = {}): Promise<WorkspaceTreeResponse> {
     const url = new URL("/workspace/tree", this.baseUrl);
     if (input.depth !== undefined) {
@@ -283,6 +302,23 @@ export class GatewayClient {
     }
 
     return ApplyProposalResponseSchema.parse(body);
+  }
+
+  async runImplementation(taskId: string, proposalId: string): Promise<RunImplementationResponse> {
+    const response = await fetch(new URL(`/tasks/${taskId}/proposals/${proposalId}/run-implementation`, this.baseUrl), {
+      method: "POST"
+    });
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return RunImplementationResponseSchema.parse(body);
   }
 
   async runProposalCommands(taskId: string, proposalId: string): Promise<RunProposalCommandsResponse> {

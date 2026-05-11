@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyExportPlan } from "../src/workspace/applyExportPlan.js";
+import { applyExportPlan, inspectExportTarget } from "../src/workspace/applyExportPlan.js";
 
 describe("applyExportPlan", () => {
   const tempPaths: string[] = [];
@@ -64,6 +64,31 @@ describe("applyExportPlan", () => {
     expect(result.copiedFiles).toEqual([]);
     expect(readFileSync(join(targetPath, "README.md"), "utf8")).toBe("target");
     expect(() => readFileSync(join(targetPath, "new.txt"), "utf8")).toThrow();
+  });
+
+  it("previews new, identical, and conflicting target files", async () => {
+    const { projectPath, targetPath } = createProjectAndTarget();
+    writeFileSync(join(projectPath, "same.txt"), "same");
+    writeFileSync(join(targetPath, "same.txt"), "same");
+    writeFileSync(join(projectPath, "conflict.txt"), "source");
+    writeFileSync(join(targetPath, "conflict.txt"), "target");
+    writeFileSync(join(projectPath, "new.txt"), "new");
+
+    const result = await inspectExportTarget({
+      projectPath,
+      targetPath,
+      files: [
+        { path: "same.txt", sizeBytes: 4 },
+        { path: "conflict.txt", sizeBytes: 6 },
+        { path: "new.txt", sizeBytes: 3 }
+      ]
+    });
+
+    expect(result).toEqual({
+      newFiles: ["new.txt"],
+      identicalFiles: ["same.txt"],
+      conflictFiles: ["conflict.txt"]
+    });
   });
 
   function createProjectAndTarget(): { projectPath: string; targetPath: string } {

@@ -13,13 +13,15 @@ import type { Dirent } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { CodexTransport } from "../codex/transport.js";
 import type { CodexAnswerService } from "../codex/answerService.js";
+import type { CodexImplementationService } from "../codex/implementationService.js";
 import type { CodexProposalService } from "../codex/proposalService.js";
 import { runProposedCommands } from "../commands/runCommands.js";
 import type { Repository } from "../db/repository.js";
 import { applyPatch } from "../patch/applyPatch.js";
 import { redactSecrets } from "../security/redactSecrets.js";
-import { applyExportPlan } from "../workspace/applyExportPlan.js";
+import { applyExportPlan, inspectExportTarget } from "../workspace/applyExportPlan.js";
 import { createExportPlan } from "../workspace/exportPlan.js";
+import { getWorkspaceDiff } from "../workspace/gitDiff.js";
 import { resolveTaskWorkspacePath, resolveWorkspaceProjectPath } from "../workspace/projectPaths.js";
 import { sendError } from "./errors.js";
 
@@ -27,6 +29,7 @@ interface ServerOptions {
   repository: Repository;
   codexTransport?: CodexTransport;
   answerService?: CodexAnswerService;
+  implementationService?: CodexImplementationService;
   proposalService?: CodexProposalService;
   workspacePath?: string;
   commandAllowlist?: string[];
@@ -38,6 +41,7 @@ export function buildServer({
   repository,
   codexTransport,
   answerService,
+  implementationService,
   proposalService,
   workspacePath,
   commandAllowlist = [],
@@ -170,7 +174,8 @@ export function buildServer({
         });
       }
 
-      if (!exportTargets[body.target]) {
+      const targetPath = exportTargets[body.target];
+      if (!targetPath) {
         return reply.status(400).send({
           error: {
             code: "EXPORT_TARGET_NOT_CONFIGURED",
@@ -182,6 +187,11 @@ export function buildServer({
       const resolvedWorkspacePath = resolve(workspacePath);
       const projectPath = await resolveWorkspaceProjectPath(resolvedWorkspacePath, body.project);
       const plan = await createExportPlan(projectPath);
+      const targetPreview = await inspectExportTarget({
+        projectPath,
+        targetPath,
+        files: plan.files
+      });
       const exportPlan = repository.createExportPlan({
         workspacePath: resolvedWorkspacePath,
         projectName: body.project,
@@ -191,7 +201,10 @@ export function buildServer({
         ...plan
       });
 
-      return reply.status(201).send(exportPlan);
+      return reply.status(201).send({
+        ...exportPlan,
+        targetPreview
+      });
     } catch (error) {
       return sendWorkspaceFsError(reply, error, workspacePath);
     }
@@ -274,12 +287,10 @@ export function buildServer({
       });
 
       if (result.conflicts.length > 0) {
-        repository.setExportPlanStatus(exportPlan.exportPlanId, "failed");
-        return reply.status(409).send({
-          error: {
-            code: "EXPORT_CONFLICT",
-            message: `Export conflicts detected: ${result.conflicts.join(", ")}`
-          }
+        const failedExportPlan = repository.setExportPlanStatus(exportPlan.exportPlanId, "failed");
+        return reply.send({
+          exportPlan: failedExportPlan,
+          result
         });
       }
 
@@ -470,6 +481,83 @@ export function buildServer({
       return sendError(reply, error);
     }
   });
+
+  server.post<{ Params: { taskId: string; proposalId: string } }>(
+    "/tasks/:taskId/proposals/:proposalId/run-implementation",
+    async (request, reply) => {
+      if (!workspacePath) {
+        return reply.status(503).send({
+          error: {
+            code: "WORKSPACE_NOT_CONFIGURED",
+            message: "Workspace path is not configured."
+          }
+        });
+      }
+
+      if (!implementationService) {
+        return reply.status(503).send({
+          error: {
+            code: "IMPLEMENTATION_SERVICE_DISABLED",
+            message: "Codex implementation service is not configured."
+          }
+        });
+      }
+
+      try {
+        const task = repository.getTask(request.params.taskId);
+        if (!task) {
+          return reply.status(404).send({
+            error: {
+              code: "TASK_NOT_FOUND",
+              message: `Task not found: ${request.params.taskId}`
+            }
+          });
+        }
+
+        const proposal = repository.getProposal(request.params.proposalId);
+        if (!proposal || proposal.taskId !== task.id) {
+          return reply.status(404).send({
+            error: {
+              code: "PROPOSAL_NOT_FOUND",
+              message: `Proposal not found: ${request.params.proposalId}`
+            }
+          });
+        }
+
+        if (task.status !== "approved" || proposal.status !== "approved") {
+          return reply.status(409).send({
+            error: {
+              code: "PROPOSAL_NOT_APPROVED",
+              message: "Proposal must be approved before running implementation."
+            }
+          });
+        }
+
+        repository.setTaskStatus(task.id, "running");
+        const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath, task);
+        const result = await implementationService.runImplementation(task, taskWorkspacePath);
+        const output = redactSecrets(result.output);
+        repository.addLog(task.id, "info", formatImplementationLog(output, result.changedFiles));
+        const updatedProposal = repository.setProposalStatus(proposal.id, "applied");
+        const updatedTask = repository.setTaskStatus(task.id, "completed");
+
+        return reply.send({
+          task: updatedTask,
+          proposal: redactProposalForDisplay(updatedProposal),
+          output,
+          changedFiles: result.changedFiles
+        });
+      } catch (error) {
+        try {
+          repository.setTaskStatus(request.params.taskId, "failed");
+          repository.setProposalStatus(request.params.proposalId, "failed");
+        } catch {
+          // Ignore status update errors so the original failure is returned.
+        }
+        return sendError(reply, error);
+      }
+    }
+  );
 
   server.post<{ Params: { taskId: string; proposalId: string } }>(
     "/tasks/:taskId/proposals/:proposalId/apply",
@@ -707,6 +795,41 @@ export function buildServer({
     }
   });
 
+  server.get<{ Params: { taskId: string } }>("/tasks/:taskId/diff", async (request, reply) => {
+    if (!workspacePath) {
+      return reply.status(503).send({
+        error: {
+          code: "WORKSPACE_NOT_CONFIGURED",
+          message: "Workspace path is not configured."
+        }
+      });
+    }
+
+    try {
+      const task = repository.getTask(request.params.taskId);
+      if (!task) {
+        return reply.status(404).send({
+          error: {
+            code: "TASK_NOT_FOUND",
+            message: `Task not found: ${request.params.taskId}`
+          }
+        });
+      }
+
+      const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath, task);
+      const result = await getWorkspaceDiff(taskWorkspacePath);
+      const maxDiffLength = 20000;
+      const diff = redactSecrets(result.diff);
+      return reply.send({
+        task,
+        diff: diff.length > maxDiffLength ? diff.slice(0, maxDiffLength) : diff,
+        truncated: diff.length > maxDiffLength
+      });
+    } catch (error) {
+      return sendWorkspaceFsError(reply, error, workspacePath);
+    }
+  });
+
   return server;
 }
 
@@ -723,6 +846,16 @@ function formatCommandResultLog(command: string, exitCode: number, stdout: strin
 
 function formatAnswerLog(mode: "ask" | "plan", answer: string): string {
   return [`Codex ${mode} response:`, answer].join("\n");
+}
+
+function formatImplementationLog(output: string, changedFiles: string[]): string {
+  return [
+    "Codex implementation response:",
+    output,
+    "",
+    "Changed files:",
+    changedFiles.length > 0 ? changedFiles.map((file) => `- ${file}`).join("\n") : "No file changes were reported."
+  ].join("\n");
 }
 
 function redactProposalForDisplay<T extends { summary: string; patchText: string }>(proposal: T): T {

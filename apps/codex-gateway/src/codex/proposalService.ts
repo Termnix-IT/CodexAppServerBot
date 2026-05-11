@@ -126,12 +126,11 @@ export class CodexProposalService {
 
 function buildProposalPrompt(prompt: string, revisionPrompt?: string): string {
   const lines = [
-    "あなたは Discord 経由の開発補助 Bot のために変更提案を作成します。",
+    "あなたは Discord 経由の開発補助 Bot のために実装前の承認用 proposal を作成します。",
     "重要: workspace のファイルは編集しないでください。shell command も実行しないでください。",
-    "変更が必要な場合は、必ず unified diff だけを markdown の diff code block で提示してください。",
-    "diff code block は `diff --git ...` で始めてください。",
-    "変更不要、または情報不足で diff を作れない場合は、その理由と追加で必要な情報を短く説明してください。",
-    "必要な test/build command があれば、diff code block の後に powershell code block で提示してください。",
+    "diff や patch や command list は作らないでください。",
+    "実装で行う予定の変更、影響範囲、検証方針、注意点を短く説明してください。",
+    "情報不足で実装できない場合は、追加で必要な情報を短く説明してください。",
     "",
     "依頼内容:",
     prompt

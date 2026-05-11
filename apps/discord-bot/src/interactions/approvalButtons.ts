@@ -8,15 +8,18 @@ import {
   type ButtonInteraction,
   type ModalSubmitInteraction
 } from "discord.js";
-import type { ApprovalAction, ProposedCommand } from "@codex-app-server-bot/shared";
+import type { ApprovalAction } from "@codex-app-server-bot/shared";
 import type { GatewayClient } from "../gateway/client.js";
 
 const CUSTOM_ID_PREFIX = "codex";
 const EXPORT_CUSTOM_ID_PREFIX = "codex-export";
+const POST_IMPLEMENTATION_CUSTOM_ID_PREFIX = "codex-post";
 const REVISE_MODAL_PREFIX = "codex-revise";
+const POST_IMPLEMENTATION_REVISE_MODAL_PREFIX = "codex-post-revise";
 const REVISE_PROMPT_INPUT_ID = "prompt";
 
 const actionCodeToApprovalAction = {
+  ai: "approve_implementation",
   ap: "approve_patch",
   apt: "approve_patch_and_test",
   rj: "reject",
@@ -28,9 +31,16 @@ type ApprovalActionCode = keyof typeof actionCodeToApprovalAction;
 export function buildApprovalActionRow(
   taskId: string,
   proposalId: string,
-  canApplyPatch = true
+  canApplyPatch = false
 ): ActionRowBuilder<ButtonBuilder> {
   const row = new ActionRowBuilder<ButtonBuilder>();
+
+  row.addComponents(
+    new ButtonBuilder()
+      .setCustomId(buildApprovalCustomId("ai", taskId, proposalId))
+      .setLabel("実装を依頼")
+      .setStyle(ButtonStyle.Success)
+  );
 
   if (canApplyPatch) {
     row.addComponents(
@@ -65,8 +75,16 @@ export function isExportApprovalButton(customId: string): boolean {
   return customId.startsWith(`${EXPORT_CUSTOM_ID_PREFIX}:`);
 }
 
+export function isPostImplementationButton(customId: string): boolean {
+  return customId.startsWith(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:`);
+}
+
 export function isReviseModal(customId: string): boolean {
   return customId.startsWith(`${REVISE_MODAL_PREFIX}:`);
+}
+
+export function isPostImplementationReviseModal(customId: string): boolean {
+  return customId.startsWith(`${POST_IMPLEMENTATION_REVISE_MODAL_PREFIX}:`);
 }
 
 export async function handleApprovalButton(
@@ -94,6 +112,32 @@ export async function handleApprovalButton(
     action: parsed.action,
     approvedBy: interaction.user.id
   });
+
+  if (response.approval.action === "approve_implementation") {
+    const implementationResponse = await gatewayClient.runImplementation(parsed.taskId, parsed.proposalId);
+    await interaction.editReply({
+      content: [
+        "Codex に実装を依頼しました。",
+        "",
+        `Task: \`${implementationResponse.task.id}\``,
+        `Task 状態: \`${implementationResponse.task.status}\``,
+        `Proposal 状態: \`${implementationResponse.proposal.status}\``,
+        "",
+        "変更ファイル:",
+        "```text",
+        truncateForCodeBlock(formatChangedFiles(implementationResponse.changedFiles), 500),
+        "```",
+        "",
+        "実装結果:",
+        "```text",
+        truncateForCodeBlock(implementationResponse.output, 1600),
+        "```"
+      ].join("\n")
+      ,
+      components: [buildPostImplementationActionRow(implementationResponse.task.id, implementationResponse.proposal.id)]
+    });
+    return;
+  }
 
   if (response.approval.action === "approve_patch" || response.approval.action === "approve_patch_and_test") {
     const applyResponse = await gatewayClient.applyProposal(parsed.taskId, parsed.proposalId);
@@ -165,6 +209,57 @@ export function buildExportApprovalActionRow(exportPlanId: string): ActionRowBui
   );
 }
 
+function buildPostImplementationActionRow(taskId: string, proposalId: string): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:df:${taskId}:${proposalId}`)
+      .setLabel("Diff 確認")
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`${POST_IMPLEMENTATION_CUSTOM_ID_PREFIX}:rv:${taskId}:${proposalId}`)
+      .setLabel("追加修正")
+      .setStyle(ButtonStyle.Primary)
+  );
+}
+
+export async function handlePostImplementationButton(
+  interaction: ButtonInteraction,
+  gatewayClient: GatewayClient
+): Promise<void> {
+  const parsed = parsePostImplementationCustomId(interaction.customId);
+  if (!parsed) {
+    await interaction.reply({
+      content: "不正な post implementation button です。",
+      ephemeral: true
+    });
+    return;
+  }
+
+  if (parsed.action === "revise") {
+    await interaction.showModal(buildPostImplementationReviseModal(parsed.taskId, parsed.proposalId));
+    return;
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+  const response = await gatewayClient.getTaskDiff(parsed.taskId);
+  await interaction.editReply({
+    content: [
+      "Task 対象 workspace の git diff を取得しました。",
+      "",
+      `Task ID: \`${response.task.id}\``,
+      `Project: \`${response.task.projectAlias ?? "root"}\``,
+      response.truncated ? "Gateway 側で diff を省略しています。必要なら `/codex diff` で分割確認してください。" : undefined,
+      "",
+      "Diff:",
+      "```diff",
+      truncateForCodeBlock(response.diff.trim() || "差分はありません。", 1500),
+      "```"
+    ]
+      .filter(Boolean)
+      .join("\n")
+  });
+}
+
 export async function handleExportApprovalButton(
   interaction: ButtonInteraction,
   gatewayClient: GatewayClient
@@ -198,6 +293,28 @@ export async function handleExportApprovalButton(
   }
 
   const applyResponse = await gatewayClient.applyExportPlan(parsed.exportPlanId);
+  if (applyResponse.result.conflicts.length > 0) {
+    await interaction.editReply({
+      content: [
+        "Export は conflict のため停止しました。既存 file は上書きしていません。",
+        "",
+        `Export plan: \`${applyResponse.exportPlan.exportPlanId}\``,
+        `Project: \`${applyResponse.exportPlan.projectName}\``,
+        `Target label: \`${applyResponse.exportPlan.targetLabel}\``,
+        `状態: \`${applyResponse.exportPlan.status}\``,
+        "",
+        `Conflicts: \`${applyResponse.result.conflicts.length}\``,
+        `Skipped identical: \`${applyResponse.result.skippedFiles.length}\``,
+        "",
+        "Conflict files:",
+        "```text",
+        truncateForCodeBlock(applyResponse.result.conflicts.join("\n"), 1200),
+        "```"
+      ].join("\n")
+    });
+    return;
+  }
+
   await interaction.editReply({
     content: [
       "Export を適用しました。",
@@ -240,6 +357,29 @@ function parseExportApprovalCustomId(customId: string):
   return undefined;
 }
 
+function parsePostImplementationCustomId(customId: string):
+  | {
+      action: "diff" | "revise";
+      taskId: string;
+      proposalId: string;
+    }
+  | undefined {
+  const [prefix, actionCode, taskId, proposalId] = customId.split(":");
+  if (prefix !== POST_IMPLEMENTATION_CUSTOM_ID_PREFIX || !taskId || !proposalId) {
+    return undefined;
+  }
+
+  if (actionCode === "df") {
+    return { action: "diff", taskId, proposalId };
+  }
+
+  if (actionCode === "rv") {
+    return { action: "revise", taskId, proposalId };
+  }
+
+  return undefined;
+}
+
 function buildApprovalCustomId(actionCode: ApprovalActionCode, taskId: string, proposalId: string): string {
   return `${CUSTOM_ID_PREFIX}:${actionCode}:${taskId}:${proposalId}`;
 }
@@ -273,6 +413,8 @@ function actionFollowUpMessage(action: ApprovalAction): string {
       return "Patch を適用します。";
     case "approve_patch_and_test":
       return "Patch を適用して command を実行します。";
+    case "approve_implementation":
+      return "Codex に実装作業を依頼します。";
     case "reject":
       return "この proposal は却下されました。workspace には何も適用しません。";
     case "revise":
@@ -313,19 +455,64 @@ export async function handleReviseModal(
       "概要:",
       response.proposal.summary,
       "",
-      "差分:",
-      "```diff",
-      truncateForCodeBlock(response.proposal.patchText || "diff は検出されませんでした。", 1200),
+      response.proposal.patchText.trim() ? "差分:" : "実装方針:",
+      response.proposal.patchText.trim() ? "```diff" : "```text",
+      truncateForCodeBlock(response.proposal.patchText || "承認後に Codex へ元の依頼内容と追加指示を渡して実装します。", 1200),
       "```",
       "",
-      "Commands:",
-      "```text",
-      truncateForCodeBlock(formatProposedCommands(response.proposal.proposedCommands), 500),
-      "```",
-      "",
-      "新しい proposal を承認する場合は下のボタンを選択してください。"
+      "新しい proposal を承認する場合は下のボタンで Codex に実装を依頼してください。"
     ].join("\n"),
-    components: [buildApprovalActionRow(response.task.id, response.proposal.id, hasPatchText(response.proposal.patchText))]
+    components: [buildApprovalActionRow(response.task.id, response.proposal.id)]
+  });
+}
+
+export async function handlePostImplementationReviseModal(
+  interaction: ModalSubmitInteraction,
+  gatewayClient: GatewayClient
+): Promise<void> {
+  const parsed = parsePostImplementationReviseModalCustomId(interaction.customId);
+  if (!parsed) {
+    await interaction.reply({
+      content: "不正な追加修正 modal です。",
+      ephemeral: true
+    });
+    return;
+  }
+
+  const prompt = interaction.fields.getTextInputValue(REVISE_PROMPT_INPUT_ID);
+  await interaction.deferReply({ ephemeral: true });
+
+  const originalTask = (await gatewayClient.getTask(parsed.taskId)).task;
+  const taskResponse = await gatewayClient.createTask({
+    workspaceId: originalTask.workspaceId,
+    discordUserId: interaction.user.id,
+    discordChannelId: interaction.channelId ?? originalTask.discordChannelId,
+    discordMessageId: interaction.id,
+    projectAlias: originalTask.projectAlias,
+    mode: "propose",
+    prompt: ["元の依頼:", originalTask.prompt, "", "追加修正:", prompt].join("\n")
+  });
+  const proposalResponse = await gatewayClient.generateProposal(taskResponse.task.id);
+
+  await interaction.editReply({
+    content: [
+      "追加修正用の proposal を作成しました。",
+      "",
+      `Task: \`${taskResponse.task.id}\``,
+      `Project: \`${taskResponse.task.projectAlias ?? "root"}\``,
+      `Proposal: \`${proposalResponse.proposal.id}\``,
+      "",
+      "概要:",
+      proposalResponse.proposal.summary,
+      "",
+      "実装方針:",
+      "```text",
+      truncateForCodeBlock(proposalResponse.proposal.patchText || "承認後に Codex へ追加修正を依頼します。", 1200),
+      "```",
+      "",
+      "承認する場合は下のボタンで Codex に実装を依頼してください。"
+    ].join("\n"),
+    components: [buildApprovalActionRow(taskResponse.task.id, proposalResponse.proposal.id)]
   });
 }
 
@@ -344,6 +531,21 @@ function buildReviseModal(taskId: string, proposalId: string): ModalBuilder {
     .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(promptInput));
 }
 
+function buildPostImplementationReviseModal(taskId: string, proposalId: string): ModalBuilder {
+  const promptInput = new TextInputBuilder()
+    .setCustomId(REVISE_PROMPT_INPUT_ID)
+    .setLabel("追加修正の内容")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMinLength(1)
+    .setMaxLength(1800)
+    .setRequired(true);
+
+  return new ModalBuilder()
+    .setCustomId(`${POST_IMPLEMENTATION_REVISE_MODAL_PREFIX}:${taskId}:${proposalId}`)
+    .setTitle("実装後の追加修正")
+    .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(promptInput));
+}
+
 function parseReviseModalCustomId(customId: string):
   | {
       taskId: string;
@@ -358,12 +560,18 @@ function parseReviseModalCustomId(customId: string):
   return { taskId, proposalId };
 }
 
-function formatProposedCommands(commands: ProposedCommand[]): string {
-  if (commands.length === 0) {
-    return "No proposed commands.";
+function parsePostImplementationReviseModalCustomId(customId: string):
+  | {
+      taskId: string;
+      proposalId: string;
+    }
+  | undefined {
+  const [prefix, taskId, proposalId] = customId.split(":");
+  if (prefix !== POST_IMPLEMENTATION_REVISE_MODAL_PREFIX || !taskId || !proposalId) {
+    return undefined;
   }
 
-  return commands.map((command) => `$ ${command.command}`).join("\n");
+  return { taskId, proposalId };
 }
 
 function formatCommandResults(
@@ -379,6 +587,14 @@ function formatCommandResults(
       return [`$ ${result.command}`, `exitCode=${result.exitCode} durationMs=${result.durationMs}`, output].filter(Boolean).join("\n");
     })
     .join("\n\n");
+}
+
+function formatChangedFiles(changedFiles: string[]): string {
+  if (changedFiles.length === 0) {
+    return "変更ファイルは報告されませんでした。";
+  }
+
+  return changedFiles.join("\n");
 }
 
 function truncateForCodeBlock(value: string, maxLength: number): string {

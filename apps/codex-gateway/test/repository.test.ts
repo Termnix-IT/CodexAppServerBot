@@ -74,6 +74,29 @@ describe("Repository approvals", () => {
     expect(repository.getTask(rejectTask.id)?.status).toBe("rejected");
   });
 
+  it("allows implementation approval for no-patch proposals", () => {
+    const repository = createRepository();
+    const task = repository.createTask({
+      workspaceId: "default",
+      discordUserId: "user-1",
+      discordChannelId: "channel-1",
+      mode: "propose",
+      prompt: "Implement the requested change directly"
+    });
+    const proposal = repository.createProposal(task.id, {
+      summary: "Ready to implement",
+      patchText: "",
+      patchTruncated: false,
+      proposedCommands: []
+    });
+
+    const approval = repository.createApproval(task.id, proposal.id, "approve_implementation", "user-1");
+
+    expect(approval.action).toBe("approve_implementation");
+    expect(repository.getTask(task.id)?.status).toBe("approved");
+    expect(repository.getProposal(proposal.id)?.status).toBe("approved");
+  });
+
   it("redacts secrets before storing task logs", () => {
     const repository = createRepository();
     const task = repository.createTask({

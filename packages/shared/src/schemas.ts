@@ -37,6 +37,7 @@ export const ProposalStatusSchema = z.enum([
 export type ProposalStatus = z.infer<typeof ProposalStatusSchema>;
 
 export const ApprovalActionSchema = z.enum([
+  "approve_implementation",
   "approve_patch",
   "approve_patch_and_test",
   "reject",
@@ -172,6 +173,14 @@ export const RunProposalCommandsResponseSchema = z.object({
 });
 export type RunProposalCommandsResponse = z.infer<typeof RunProposalCommandsResponseSchema>;
 
+export const RunImplementationResponseSchema = z.object({
+  task: TaskSchema,
+  proposal: ProposalSchema,
+  output: z.string(),
+  changedFiles: z.array(z.string())
+});
+export type RunImplementationResponse = z.infer<typeof RunImplementationResponseSchema>;
+
 export const ReviseProposalRequestSchema = z.object({
   approvedBy: z.string().min(1),
   prompt: z.string().min(1)
@@ -202,6 +211,13 @@ export const ListTaskLogsResponseSchema = z.object({
   logs: z.array(TaskLogSchema)
 });
 export type ListTaskLogsResponse = z.infer<typeof ListTaskLogsResponseSchema>;
+
+export const GetTaskDiffResponseSchema = z.object({
+  task: TaskSchema,
+  diff: z.string(),
+  truncated: z.boolean()
+});
+export type GetTaskDiffResponse = z.infer<typeof GetTaskDiffResponseSchema>;
 
 export interface WorkspaceTreeEntry {
   name: string;
@@ -261,6 +277,13 @@ export const ExportPlanFileSchema = z.object({
 });
 export type ExportPlanFile = z.infer<typeof ExportPlanFileSchema>;
 
+export const ExportTargetPreviewSchema = z.object({
+  newFiles: z.array(z.string()),
+  identicalFiles: z.array(z.string()),
+  conflictFiles: z.array(z.string())
+});
+export type ExportTargetPreview = z.infer<typeof ExportTargetPreviewSchema>;
+
 export const CreateExportPlanResponseSchema = z.object({
   exportPlanId: z.string().min(1),
   workspacePath: z.string().min(1),
@@ -274,6 +297,7 @@ export const CreateExportPlanResponseSchema = z.object({
   maxEntries: z.number().int().positive(),
   truncated: z.boolean(),
   files: z.array(ExportPlanFileSchema),
+  targetPreview: ExportTargetPreviewSchema.optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime()
 });

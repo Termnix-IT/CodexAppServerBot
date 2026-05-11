@@ -4,9 +4,13 @@ import type { GatewayClient } from "../gateway/client.js";
 import {
   handleApprovalButton,
   handleExportApprovalButton,
+  handlePostImplementationButton,
+  handlePostImplementationReviseModal,
   handleReviseModal,
   isApprovalButton,
   isExportApprovalButton,
+  isPostImplementationButton,
+  isPostImplementationReviseModal,
   isReviseModal
 } from "./approvalButtons.js";
 import { handleCodexCommand } from "./codex.js";
@@ -32,8 +36,18 @@ export async function handleInteraction({
     return;
   }
 
+  if (interaction.isButton() && isPostImplementationButton(interaction.customId)) {
+    await handlePostImplementationButton(interaction, gatewayClient);
+    return;
+  }
+
   if (interaction.isModalSubmit() && isReviseModal(interaction.customId)) {
     await handleReviseModal(interaction, gatewayClient);
+    return;
+  }
+
+  if (interaction.isModalSubmit() && isPostImplementationReviseModal(interaction.customId)) {
+    await handlePostImplementationReviseModal(interaction, gatewayClient);
     return;
   }
 

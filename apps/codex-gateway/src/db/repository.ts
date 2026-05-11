@@ -469,6 +469,7 @@ function getApprovalStatusTransition(action: ApprovalAction): {
   switch (action) {
     case "approve_patch":
     case "approve_patch_and_test":
+    case "approve_implementation":
       return {
         nextTaskStatus: "approved",
         nextProposalStatus: "approved"

@@ -36,6 +36,9 @@ export async function handleCodexCommand({
     case "logs":
       await handleLogsCommand({ interaction, gatewayClient, config });
       return;
+    case "diff":
+      await handleDiffCommand({ interaction, gatewayClient, config });
+      return;
     case "workspace":
       await handleWorkspaceCommand({ interaction, gatewayClient, config });
       return;
@@ -105,10 +108,9 @@ async function handleProposeCommand({
       proposalResponse.proposal.id,
       response.task.projectAlias,
       proposalResponse.proposal.summary,
-      proposalResponse.proposal.patchText,
-      proposalResponse.proposal.proposedCommands
+      proposalResponse.proposal.patchText
     ),
-    components: [buildApprovalActionRow(response.task.id, proposalResponse.proposal.id, hasPatchText(proposalResponse.proposal.patchText))]
+    components: [buildApprovalActionRow(response.task.id, proposalResponse.proposal.id)]
   });
 }
 
@@ -214,6 +216,38 @@ async function handleLogsCommand({
   });
 }
 
+async function handleDiffCommand({
+  interaction,
+  gatewayClient
+}: HandleCodexCommandOptions): Promise<void> {
+  const taskId = interaction.options.getString("task_id", true);
+  const part = interaction.options.getInteger("part") ?? 1;
+
+  await interaction.deferReply({ ephemeral: true });
+
+  const response = await gatewayClient.getTaskDiff(taskId);
+  const diffText = response.diff.trim() || "差分はありません。";
+  const diffChunks = chunkForDiscordCodeBlock(diffText, 1500);
+  const selectedPart = clampPart(part, diffChunks.length);
+  await interaction.editReply({
+    content: [
+      "Task 対象 workspace の git diff を取得しました。",
+      "",
+      `Task ID: \`${response.task.id}\``,
+      `Project: \`${response.task.projectAlias ?? "root"}\``,
+      `Part: \`${selectedPart}/${diffChunks.length}\``,
+      response.truncated ? "Gateway 側で diff を省略しています。必要なら workspace で直接確認してください。" : undefined,
+      "",
+      "Diff:",
+      "```diff",
+      diffChunks[selectedPart - 1] ?? "",
+      "```"
+    ]
+      .filter(Boolean)
+      .join("\n")
+  });
+}
+
 async function handleWorkspaceCommand({
   interaction,
   gatewayClient
@@ -284,6 +318,11 @@ async function handleExportPlanCommand({
       `Total size: \`${formatBytes(response.totalBytes)}\``,
       response.truncated ? `表示: \`${response.files.length}/${response.totalFiles}\` (省略あり)` : `表示: \`${response.files.length}/${response.totalFiles}\``,
       "",
+      "Target preview:",
+      "```text",
+      truncateForDiscordCodeBlock(formatExportTargetPreview(response.targetPreview), 700),
+      "```",
+      "",
       "Files:",
       "```text",
       truncateForDiscordCodeBlock(formatExportPlanFiles(response.files), 1500),
@@ -317,14 +356,10 @@ function formatProposalMessage(
   proposalId: string,
   projectAlias: string | undefined,
   summary: string,
-  patchText: string,
-  proposedCommands: ProposedCommand[]
+  patchText: string
 ): string {
   const hasPatch = hasPatchText(patchText);
-  const diffPreview = hasPatch ? truncateForDiscordCodeBlock(patchText, 1200) : "diff は検出されませんでした。";
-  const followUp = hasPatch
-    ? "承認する場合は下のボタンを選択してください。"
-    : "適用可能な diff がないため、「却下」または「修正依頼」を選択してください。";
+  const diffPreview = hasPatch ? truncateForDiscordCodeBlock(patchText, 1200) : "承認後に Codex へ元の依頼内容を渡して実装します。";
 
   return [
     "Codex proposal を作成しました。",
@@ -336,17 +371,12 @@ function formatProposalMessage(
     "概要:",
     summary,
     "",
-    "差分:",
-    "```diff",
+    hasPatch ? "差分:" : "実装方針:",
+    hasPatch ? "```diff" : "```text",
     diffPreview,
     "```",
     "",
-    "Commands:",
-    "```text",
-    truncateForDiscordCodeBlock(formatProposedCommands(proposedCommands), 500),
-    "```",
-    "",
-    followUp
+    "承認する場合は下のボタンで Codex に実装を依頼してください。"
   ].join("\n");
 }
 
@@ -440,6 +470,23 @@ function formatExportPlanFiles(files: ExportPlanFile[]): string {
   }
 
   return files.map((file) => `${file.path} (${formatBytes(file.sizeBytes)})`).join("\n");
+}
+
+function formatExportTargetPreview(
+  targetPreview: { newFiles: string[]; identicalFiles: string[]; conflictFiles: string[] } | undefined
+): string {
+  if (!targetPreview) {
+    return "target preview はありません。";
+  }
+
+  return [
+    `New: ${targetPreview.newFiles.length}`,
+    `Identical: ${targetPreview.identicalFiles.length}`,
+    `Conflicts: ${targetPreview.conflictFiles.length}`,
+    "",
+    "Conflict files:",
+    targetPreview.conflictFiles.join("\n") || "conflict はありません。"
+  ].join("\n");
 }
 
 function formatBytes(bytes: number): string {

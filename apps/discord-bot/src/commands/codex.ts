@@ -112,6 +112,24 @@ export const codexCommand = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("diff")
+      .setDescription("task 対象 workspace の git diff を確認します。")
+      .addStringOption((option) =>
+        option
+          .setName("task_id")
+          .setDescription("確認する Task ID")
+          .setRequired(true)
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("part")
+          .setDescription("表示する diff 分割番号。既定値は 1")
+          .setRequired(false)
+          .setMinValue(1)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("workspace")
       .setDescription("現在の workspace のフォルダ状況を確認します。")
       .addIntegerOption((option) =>
