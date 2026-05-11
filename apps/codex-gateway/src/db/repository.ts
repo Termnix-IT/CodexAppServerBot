@@ -4,6 +4,8 @@ import type {
   Approval,
   ApprovalAction,
   CreateProposalRequest,
+  ExportPlanFile,
+  ExportPlanStatus,
   CreateTaskRequest,
   LogLevel,
   Proposal,
@@ -12,6 +14,7 @@ import type {
   TaskLog,
   TaskStatus
 } from "@codex-app-server-bot/shared";
+import { redactSecrets } from "../security/redactSecrets.js";
 
 interface TaskRow {
   id: string;
@@ -19,6 +22,7 @@ interface TaskRow {
   discord_user_id: string;
   discord_channel_id: string;
   discord_message_id: string | null;
+  project_alias: string | null;
   mode: Task["mode"];
   prompt: string;
   status: TaskStatus;
@@ -55,6 +59,59 @@ interface LogRow {
   created_at: string;
 }
 
+interface ExportPlanRow {
+  id: string;
+  workspace_path: string;
+  project_name: string;
+  project_path: string;
+  target_label: string;
+  requested_by: string;
+  status: ExportPlanStatus;
+  total_files: number;
+  total_bytes: number;
+  max_entries: number;
+  truncated: 0 | 1;
+  files_json: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  applied_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredExportPlan {
+  exportPlanId: string;
+  workspacePath: string;
+  projectName: string;
+  projectPath: string;
+  targetLabel: string;
+  requestedBy: string;
+  status: ExportPlanStatus;
+  totalFiles: number;
+  totalBytes: number;
+  maxEntries: number;
+  truncated: boolean;
+  files: ExportPlanFile[];
+  approvedBy?: string;
+  approvedAt?: string;
+  appliedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface CreateExportPlanInput {
+  workspacePath: string;
+  projectName: string;
+  projectPath: string;
+  targetLabel: string;
+  requestedBy: string;
+  totalFiles: number;
+  totalBytes: number;
+  maxEntries: number;
+  truncated: boolean;
+  files: ExportPlanFile[];
+}
+
 export class Repository {
   constructor(private readonly db: Database.Database) {}
 
@@ -66,6 +123,7 @@ export class Repository {
       discordUserId: input.discordUserId,
       discordChannelId: input.discordChannelId,
       discordMessageId: input.discordMessageId,
+      projectAlias: input.projectAlias,
       mode: input.mode,
       prompt: input.prompt,
       status: "queued",
@@ -82,12 +140,13 @@ export class Repository {
           discord_user_id,
           discord_channel_id,
           discord_message_id,
+          project_alias,
           mode,
           prompt,
           status,
           created_at,
           updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       )
       .run(
@@ -96,6 +155,7 @@ export class Repository {
         task.discordUserId,
         task.discordChannelId,
         task.discordMessageId ?? null,
+        task.projectAlias ?? null,
         task.mode,
         task.prompt,
         task.status,
@@ -228,6 +288,10 @@ export class Repository {
       throw new RepositoryError("APPROVER_MISMATCH", "Only the original requester can approve this proposal.");
     }
 
+    if (task.status !== "waiting_approval" || proposal.status !== "waiting_approval") {
+      throw new RepositoryError("APPROVAL_NOT_WAITING", "Only waiting approval proposals can be approved, rejected, or revised.");
+    }
+
     if (isPatchApprovalAction(action) && !proposal.patchText.trim()) {
       throw new RepositoryError("EMPTY_PATCH_APPROVAL", "Cannot approve a proposal that does not include patch text.");
     }
@@ -281,7 +345,7 @@ export class Repository {
       id: randomUUID(),
       taskId,
       level,
-      message,
+      message: redactSecrets(message),
       createdAt: new Date().toISOString()
     };
 
@@ -289,6 +353,100 @@ export class Repository {
       .prepare("INSERT INTO logs (id, task_id, level, message, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(log.id, log.taskId, log.level, log.message, log.createdAt);
     return log;
+  }
+
+  createExportPlan(input: CreateExportPlanInput): StoredExportPlan {
+    const now = new Date().toISOString();
+    const exportPlan: StoredExportPlan = {
+      exportPlanId: randomUUID(),
+      workspacePath: input.workspacePath,
+      projectName: input.projectName,
+      projectPath: input.projectPath,
+      targetLabel: input.targetLabel,
+      requestedBy: input.requestedBy,
+      status: "waiting_approval",
+      totalFiles: input.totalFiles,
+      totalBytes: input.totalBytes,
+      maxEntries: input.maxEntries,
+      truncated: input.truncated,
+      files: input.files,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.db
+      .prepare(
+        `
+        INSERT INTO export_plans (
+          id,
+          workspace_path,
+          project_name,
+          project_path,
+          target_label,
+          requested_by,
+          status,
+          total_files,
+          total_bytes,
+          max_entries,
+          truncated,
+          files_json,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `
+      )
+      .run(
+        exportPlan.exportPlanId,
+        exportPlan.workspacePath,
+        exportPlan.projectName,
+        exportPlan.projectPath,
+        exportPlan.targetLabel,
+        exportPlan.requestedBy,
+        exportPlan.status,
+        exportPlan.totalFiles,
+        exportPlan.totalBytes,
+        exportPlan.maxEntries,
+        exportPlan.truncated ? 1 : 0,
+        JSON.stringify(exportPlan.files),
+        exportPlan.createdAt,
+        exportPlan.updatedAt
+      );
+
+    return exportPlan;
+  }
+
+  getExportPlan(exportPlanId: string): StoredExportPlan | undefined {
+    const row = this.db.prepare("SELECT * FROM export_plans WHERE id = ?").get(exportPlanId) as ExportPlanRow | undefined;
+    return row ? mapExportPlan(row) : undefined;
+  }
+
+  setExportPlanStatus(exportPlanId: string, status: ExportPlanStatus, actor?: string): StoredExportPlan {
+    const exportPlan = this.getExportPlan(exportPlanId);
+    if (!exportPlan) {
+      throw new RepositoryError("EXPORT_PLAN_NOT_FOUND", `Export plan not found: ${exportPlanId}`);
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `
+        UPDATE export_plans
+        SET status = ?,
+            approved_by = COALESCE(?, approved_by),
+            approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END,
+            applied_at = CASE WHEN ? = 'applied' THEN ? ELSE applied_at END,
+            updated_at = ?
+        WHERE id = ?
+      `
+      )
+      .run(status, actor ?? null, status, now, status, now, now, exportPlanId);
+
+    const updatedExportPlan = this.getExportPlan(exportPlanId);
+    if (!updatedExportPlan) {
+      throw new RepositoryError("EXPORT_PLAN_NOT_FOUND", `Export plan not found after status update: ${exportPlanId}`);
+    }
+
+    return updatedExportPlan;
   }
 
   private updateTaskStatus(taskId: string, status: TaskStatus): void {
@@ -348,6 +506,7 @@ function mapTask(row: TaskRow): Task {
     discordUserId: row.discord_user_id,
     discordChannelId: row.discord_channel_id,
     discordMessageId: row.discord_message_id ?? undefined,
+    projectAlias: row.project_alias ?? undefined,
     mode: row.mode,
     prompt: row.prompt,
     status: row.status,
@@ -378,4 +537,35 @@ function mapLog(row: LogRow): TaskLog {
     message: row.message,
     createdAt: row.created_at
   };
+}
+
+function mapExportPlan(row: ExportPlanRow): StoredExportPlan {
+  const exportPlan: StoredExportPlan = {
+    exportPlanId: row.id,
+    workspacePath: row.workspace_path,
+    projectName: row.project_name,
+    projectPath: row.project_path,
+    targetLabel: row.target_label,
+    requestedBy: row.requested_by,
+    status: row.status,
+    totalFiles: row.total_files,
+    totalBytes: row.total_bytes,
+    maxEntries: row.max_entries,
+    truncated: Boolean(row.truncated),
+    files: JSON.parse(row.files_json) as ExportPlanFile[],
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+
+  if (row.approved_by) {
+    exportPlan.approvedBy = row.approved_by;
+  }
+  if (row.approved_at) {
+    exportPlan.approvedAt = row.approved_at;
+  }
+  if (row.applied_at) {
+    exportPlan.appliedAt = row.applied_at;
+  }
+
+  return exportPlan;
 }

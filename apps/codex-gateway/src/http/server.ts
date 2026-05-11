@@ -1,5 +1,7 @@
 import {
   CreateApprovalRequestSchema,
+  CreateExportApprovalRequestSchema,
+  CreateExportPlanRequestSchema,
   CreateProposalRequestSchema,
   ReviseProposalRequestSchema,
   CreateTaskRequestSchema,
@@ -10,28 +12,37 @@ import { mkdir, readdir } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { CodexTransport } from "../codex/transport.js";
+import type { CodexAnswerService } from "../codex/answerService.js";
 import type { CodexProposalService } from "../codex/proposalService.js";
 import { runProposedCommands } from "../commands/runCommands.js";
 import type { Repository } from "../db/repository.js";
 import { applyPatch } from "../patch/applyPatch.js";
+import { redactSecrets } from "../security/redactSecrets.js";
+import { applyExportPlan } from "../workspace/applyExportPlan.js";
+import { createExportPlan } from "../workspace/exportPlan.js";
+import { resolveTaskWorkspacePath, resolveWorkspaceProjectPath } from "../workspace/projectPaths.js";
 import { sendError } from "./errors.js";
 
 interface ServerOptions {
   repository: Repository;
   codexTransport?: CodexTransport;
+  answerService?: CodexAnswerService;
   proposalService?: CodexProposalService;
   workspacePath?: string;
   commandAllowlist?: string[];
   commandTimeoutMs?: number;
+  exportTargets?: Record<string, string>;
 }
 
 export function buildServer({
   repository,
   codexTransport,
+  answerService,
   proposalService,
   workspacePath,
   commandAllowlist = [],
-  commandTimeoutMs = 120000
+  commandTimeoutMs = 120000,
+  exportTargets = {}
 }: ServerOptions) {
   const server = Fastify({
     logger: true
@@ -138,6 +149,152 @@ export function buildServer({
     }
   });
 
+  server.post("/workspace/export-plan", async (request, reply) => {
+    if (!workspacePath) {
+      return reply.status(503).send({
+        error: {
+          code: "WORKSPACE_NOT_CONFIGURED",
+          message: "Workspace path is not configured."
+        }
+      });
+    }
+
+    try {
+      const body = CreateExportPlanRequestSchema.parse(request.body);
+      if (!request.headers["x-discord-user-id"] || typeof request.headers["x-discord-user-id"] !== "string") {
+        return reply.status(400).send({
+          error: {
+            code: "DISCORD_USER_REQUIRED",
+            message: "x-discord-user-id header is required."
+          }
+        });
+      }
+
+      if (!exportTargets[body.target]) {
+        return reply.status(400).send({
+          error: {
+            code: "EXPORT_TARGET_NOT_CONFIGURED",
+            message: `Export target is not configured: ${body.target}`
+          }
+        });
+      }
+
+      const resolvedWorkspacePath = resolve(workspacePath);
+      const projectPath = await resolveWorkspaceProjectPath(resolvedWorkspacePath, body.project);
+      const plan = await createExportPlan(projectPath);
+      const exportPlan = repository.createExportPlan({
+        workspacePath: resolvedWorkspacePath,
+        projectName: body.project,
+        projectPath,
+        targetLabel: body.target,
+        requestedBy: request.headers["x-discord-user-id"],
+        ...plan
+      });
+
+      return reply.status(201).send(exportPlan);
+    } catch (error) {
+      return sendWorkspaceFsError(reply, error, workspacePath);
+    }
+  });
+
+  server.post<{ Params: { exportPlanId: string } }>("/workspace/export-plans/:exportPlanId/approvals", async (request, reply) => {
+    try {
+      const body = CreateExportApprovalRequestSchema.parse(request.body);
+      const exportPlan = repository.getExportPlan(request.params.exportPlanId);
+      if (!exportPlan) {
+        return reply.status(404).send({
+          error: {
+            code: "EXPORT_PLAN_NOT_FOUND",
+            message: `Export plan not found: ${request.params.exportPlanId}`
+          }
+        });
+      }
+
+      if (body.approvedBy !== exportPlan.requestedBy) {
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_APPROVER_MISMATCH",
+            message: "Only the original requester can approve this export plan."
+          }
+        });
+      }
+
+      if (exportPlan.status !== "waiting_approval") {
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_PLAN_NOT_WAITING",
+            message: "Only waiting approval export plans can be approved or rejected."
+          }
+        });
+      }
+
+      const status = body.action === "approve_export" ? "approved" : "rejected";
+      const updatedExportPlan = repository.setExportPlanStatus(exportPlan.exportPlanId, status, body.approvedBy);
+      return reply.status(201).send({ exportPlan: updatedExportPlan });
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  server.post<{ Params: { exportPlanId: string } }>("/workspace/export-plans/:exportPlanId/apply", async (request, reply) => {
+    try {
+      const exportPlan = repository.getExportPlan(request.params.exportPlanId);
+      if (!exportPlan) {
+        return reply.status(404).send({
+          error: {
+            code: "EXPORT_PLAN_NOT_FOUND",
+            message: `Export plan not found: ${request.params.exportPlanId}`
+          }
+        });
+      }
+
+      if (exportPlan.status !== "approved") {
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_PLAN_NOT_APPROVED",
+            message: "Export plan must be approved before applying."
+          }
+        });
+      }
+
+      const targetPath = exportTargets[exportPlan.targetLabel];
+      if (!targetPath) {
+        return reply.status(400).send({
+          error: {
+            code: "EXPORT_TARGET_NOT_CONFIGURED",
+            message: `Export target is not configured: ${exportPlan.targetLabel}`
+          }
+        });
+      }
+
+      const result = await applyExportPlan({
+        projectPath: exportPlan.projectPath,
+        targetPath,
+        files: exportPlan.files
+      });
+
+      if (result.conflicts.length > 0) {
+        repository.setExportPlanStatus(exportPlan.exportPlanId, "failed");
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_CONFLICT",
+            message: `Export conflicts detected: ${result.conflicts.join(", ")}`
+          }
+        });
+      }
+
+      const updatedExportPlan = repository.setExportPlanStatus(exportPlan.exportPlanId, "applied");
+      return reply.send({ exportPlan: updatedExportPlan, result });
+    } catch (error) {
+      try {
+        repository.setExportPlanStatus(request.params.exportPlanId, "failed");
+      } catch {
+        // Ignore status update errors so the original failure is returned.
+      }
+      return sendError(reply, error);
+    }
+  });
+
   server.post("/tasks", async (request, reply) => {
     try {
       const body = CreateTaskRequestSchema.parse(request.body);
@@ -160,8 +317,36 @@ export function buildServer({
         });
       }
 
-      const proposals = repository.listProposals(task.id);
+      const proposals = repository.listProposals(task.id).map(redactProposalForDisplay);
       return reply.send({ task, proposals });
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  server.get<{ Params: { proposalId: string } }>("/proposals/:proposalId", async (request, reply) => {
+    try {
+      const proposal = repository.getProposal(request.params.proposalId);
+      if (!proposal) {
+        return reply.status(404).send({
+          error: {
+            code: "PROPOSAL_NOT_FOUND",
+            message: `Proposal not found: ${request.params.proposalId}`
+          }
+        });
+      }
+
+      const task = repository.getTask(proposal.taskId);
+      if (!task) {
+        return reply.status(404).send({
+          error: {
+            code: "TASK_NOT_FOUND",
+            message: `Task not found for proposal: ${proposal.taskId}`
+          }
+        });
+      }
+
+      return reply.send({ task, proposal: redactProposalForDisplay(proposal) });
     } catch (error) {
       return sendError(reply, error);
     }
@@ -171,8 +356,54 @@ export function buildServer({
     try {
       const body = CreateProposalRequestSchema.parse(request.body);
       const proposal = repository.createProposal(request.params.taskId, body);
-      return reply.status(201).send({ proposal });
+      return reply.status(201).send({ proposal: redactProposalForDisplay(proposal) });
     } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  server.post<{ Params: { taskId: string } }>("/tasks/:taskId/generate-answer", async (request, reply) => {
+    if (!answerService) {
+      return reply.status(503).send({
+        error: {
+          code: "ANSWER_SERVICE_DISABLED",
+          message: "Codex answer service is not configured."
+        }
+      });
+    }
+
+    try {
+      const task = repository.getTask(request.params.taskId);
+      if (!task) {
+        return reply.status(404).send({
+          error: {
+            code: "TASK_NOT_FOUND",
+            message: `Task not found: ${request.params.taskId}`
+          }
+        });
+      }
+
+      if (task.mode !== "ask" && task.mode !== "plan") {
+        return reply.status(409).send({
+          error: {
+            code: "TASK_MODE_NOT_ANSWERABLE",
+            message: "Only ask and plan tasks can generate an answer."
+          }
+        });
+      }
+
+      repository.setTaskStatus(task.id, "running");
+      const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath ?? ".", task);
+      const answer = redactSecrets(await answerService.generateAnswer(task, taskWorkspacePath));
+      repository.addLog(task.id, "info", formatAnswerLog(task.mode, answer));
+      const updatedTask = repository.setTaskStatus(task.id, "completed");
+      return reply.status(201).send({ task: updatedTask, answer });
+    } catch (error) {
+      try {
+        repository.setTaskStatus(request.params.taskId, "failed");
+      } catch {
+        // Ignore status update errors so the original failure is returned.
+      }
       return sendError(reply, error);
     }
   });
@@ -199,9 +430,10 @@ export function buildServer({
       }
 
       repository.setTaskStatus(task.id, "running");
-      const proposalInput = await proposalService.generateProposal(task);
+      const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath ?? ".", task);
+      const proposalInput = await proposalService.generateProposal(task, undefined, taskWorkspacePath);
       const proposal = repository.createProposal(task.id, proposalInput);
-      return reply.status(201).send({ proposal });
+      return reply.status(201).send({ proposal: redactProposalForDisplay(proposal) });
     } catch (error) {
       try {
         repository.setTaskStatus(request.params.taskId, "failed");
@@ -233,7 +465,7 @@ export function buildServer({
         });
       }
 
-      return reply.status(201).send({ approval, task, proposal });
+      return reply.status(201).send({ approval, task, proposal: redactProposalForDisplay(proposal) });
     } catch (error) {
       return sendError(reply, error);
     }
@@ -281,9 +513,10 @@ export function buildServer({
           });
         }
 
+        const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath, task);
         repository.setTaskStatus(task.id, "applying_patch");
         const result = await applyPatch({
-          workspacePath,
+          workspacePath: taskWorkspacePath,
           patchText: proposal.patchText
         });
         const updatedProposal = repository.setProposalStatus(proposal.id, "applied");
@@ -292,7 +525,7 @@ export function buildServer({
 
         return reply.send({
           task: updatedTask,
-          proposal: updatedProposal,
+          proposal: redactProposalForDisplay(updatedProposal),
           output: result.output
         });
       } catch (error) {
@@ -350,8 +583,9 @@ export function buildServer({
         }
 
         repository.setTaskStatus(task.id, "running_commands");
+        const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath, task);
         const results = await runProposedCommands({
-          workspacePath,
+          workspacePath: taskWorkspacePath,
           commands: proposal.proposedCommands,
           allowlist: commandAllowlist,
           timeoutMs: commandTimeoutMs
@@ -373,7 +607,7 @@ export function buildServer({
 
         return reply.send({
           task: updatedTask,
-          proposal: updatedProposal,
+          proposal: redactProposalForDisplay(updatedProposal),
           results
         });
       } catch (error) {
@@ -423,7 +657,8 @@ export function buildServer({
 
         const approval = repository.createApproval(task.id, rejectedProposal.id, "revise", body.approvedBy);
         repository.setTaskStatus(task.id, "running");
-        const revisedInput = await proposalService.generateProposal(task, body.prompt);
+        const taskWorkspacePath = await resolveTaskWorkspacePath(workspacePath ?? ".", task);
+        const revisedInput = await proposalService.generateProposal(task, body.prompt, taskWorkspacePath);
         const proposal = repository.createProposal(task.id, revisedInput);
         const updatedTask = repository.getTask(task.id);
         const updatedRejectedProposal = repository.getProposal(rejectedProposal.id);
@@ -440,8 +675,8 @@ export function buildServer({
         return reply.status(201).send({
           approval,
           task: updatedTask,
-          rejectedProposal: updatedRejectedProposal,
-          proposal
+          rejectedProposal: redactProposalForDisplay(updatedRejectedProposal),
+          proposal: redactProposalForDisplay(proposal)
         });
       } catch (error) {
         try {
@@ -484,6 +719,18 @@ function formatCommandResultLog(command: string, exitCode: number, stdout: strin
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function formatAnswerLog(mode: "ask" | "plan", answer: string): string {
+  return [`Codex ${mode} response:`, answer].join("\n");
+}
+
+function redactProposalForDisplay<T extends { summary: string; patchText: string }>(proposal: T): T {
+  return {
+    ...proposal,
+    summary: redactSecrets(proposal.summary),
+    patchText: redactSecrets(proposal.patchText)
+  };
 }
 
 interface WorkspaceTreeEntry {

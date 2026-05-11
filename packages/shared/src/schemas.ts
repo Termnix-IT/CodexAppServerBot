@@ -2,6 +2,13 @@ import { z } from "zod";
 
 export const WorkspaceIdSchema = z.string().min(1).default("default");
 
+export const WorkspaceProjectNameSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, "Use only letters, numbers, hyphen, and underscore.");
+export type WorkspaceProjectName = z.infer<typeof WorkspaceProjectNameSchema>;
+
 export const TaskModeSchema = z.enum(["ask", "plan", "propose"]);
 export type TaskMode = z.infer<typeof TaskModeSchema>;
 
@@ -52,6 +59,7 @@ export const TaskSchema = z.object({
   discordUserId: z.string().min(1),
   discordChannelId: z.string().min(1),
   discordMessageId: z.string().min(1).optional(),
+  projectAlias: WorkspaceProjectNameSchema.optional(),
   mode: TaskModeSchema,
   prompt: z.string().min(1),
   status: TaskStatusSchema,
@@ -97,6 +105,7 @@ export const CreateTaskRequestSchema = z.object({
   discordUserId: z.string().min(1),
   discordChannelId: z.string().min(1),
   discordMessageId: z.string().min(1).optional(),
+  projectAlias: WorkspaceProjectNameSchema.optional(),
   mode: TaskModeSchema,
   prompt: z.string().min(1)
 });
@@ -119,6 +128,12 @@ export const CreateProposalResponseSchema = z.object({
   proposal: ProposalSchema
 });
 export type CreateProposalResponse = z.infer<typeof CreateProposalResponseSchema>;
+
+export const GenerateAnswerResponseSchema = z.object({
+  task: TaskSchema,
+  answer: z.string()
+});
+export type GenerateAnswerResponse = z.infer<typeof GenerateAnswerResponseSchema>;
 
 export const CreateApprovalRequestSchema = z.object({
   proposalId: z.string().min(1),
@@ -177,6 +192,12 @@ export const GetTaskResponseSchema = z.object({
 });
 export type GetTaskResponse = z.infer<typeof GetTaskResponseSchema>;
 
+export const GetProposalResponseSchema = z.object({
+  task: TaskSchema,
+  proposal: ProposalSchema
+});
+export type GetProposalResponse = z.infer<typeof GetProposalResponseSchema>;
+
 export const ListTaskLogsResponseSchema = z.object({
   logs: z.array(TaskLogSchema)
 });
@@ -205,13 +226,6 @@ export const WorkspaceTreeResponseSchema = z.object({
 });
 export type WorkspaceTreeResponse = z.infer<typeof WorkspaceTreeResponseSchema>;
 
-export const WorkspaceProjectNameSchema = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, "Use only letters, numbers, hyphen, and underscore.");
-export type WorkspaceProjectName = z.infer<typeof WorkspaceProjectNameSchema>;
-
 export const CreateWorkspaceProjectRequestSchema = z.object({
   name: WorkspaceProjectNameSchema
 });
@@ -224,6 +238,73 @@ export const CreateWorkspaceProjectResponseSchema = z.object({
   relativePath: z.string().min(1)
 });
 export type CreateWorkspaceProjectResponse = z.infer<typeof CreateWorkspaceProjectResponseSchema>;
+
+export const ExportTargetLabelSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, "Use only letters, numbers, hyphen, and underscore.");
+export type ExportTargetLabel = z.infer<typeof ExportTargetLabelSchema>;
+
+export const ExportPlanStatusSchema = z.enum(["waiting_approval", "approved", "applied", "rejected", "failed"]);
+export type ExportPlanStatus = z.infer<typeof ExportPlanStatusSchema>;
+
+export const CreateExportPlanRequestSchema = z.object({
+  project: WorkspaceProjectNameSchema,
+  target: ExportTargetLabelSchema
+});
+export type CreateExportPlanRequest = z.infer<typeof CreateExportPlanRequestSchema>;
+
+export const ExportPlanFileSchema = z.object({
+  path: z.string().min(1),
+  sizeBytes: z.number().int().nonnegative()
+});
+export type ExportPlanFile = z.infer<typeof ExportPlanFileSchema>;
+
+export const CreateExportPlanResponseSchema = z.object({
+  exportPlanId: z.string().min(1),
+  workspacePath: z.string().min(1),
+  projectName: WorkspaceProjectNameSchema,
+  projectPath: z.string().min(1),
+  targetLabel: ExportTargetLabelSchema,
+  status: ExportPlanStatusSchema,
+  requestedBy: z.string().min(1),
+  totalFiles: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  maxEntries: z.number().int().positive(),
+  truncated: z.boolean(),
+  files: z.array(ExportPlanFileSchema),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime()
+});
+export type CreateExportPlanResponse = z.infer<typeof CreateExportPlanResponseSchema>;
+
+export const ExportApprovalActionSchema = z.enum(["approve_export", "reject_export"]);
+export type ExportApprovalAction = z.infer<typeof ExportApprovalActionSchema>;
+
+export const CreateExportApprovalRequestSchema = z.object({
+  action: ExportApprovalActionSchema,
+  approvedBy: z.string().min(1)
+});
+export type CreateExportApprovalRequest = z.infer<typeof CreateExportApprovalRequestSchema>;
+
+export const CreateExportApprovalResponseSchema = z.object({
+  exportPlan: CreateExportPlanResponseSchema
+});
+export type CreateExportApprovalResponse = z.infer<typeof CreateExportApprovalResponseSchema>;
+
+export const ExportApplyResultSchema = z.object({
+  copiedFiles: z.array(z.string()),
+  skippedFiles: z.array(z.string()),
+  conflicts: z.array(z.string())
+});
+export type ExportApplyResult = z.infer<typeof ExportApplyResultSchema>;
+
+export const ApplyExportPlanResponseSchema = z.object({
+  exportPlan: CreateExportPlanResponseSchema,
+  result: ExportApplyResultSchema
+});
+export type ApplyExportPlanResponse = z.infer<typeof ApplyExportPlanResponseSchema>;
 
 export const ErrorResponseSchema = z.object({
   error: z.object({

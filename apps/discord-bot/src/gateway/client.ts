@@ -1,9 +1,14 @@
 import {
   ApplyProposalResponseSchema,
+  ApplyExportPlanResponseSchema,
   CreateApprovalResponseSchema,
+  CreateExportApprovalResponseSchema,
+  CreateExportPlanResponseSchema,
   CreateProposalResponseSchema,
   CreateTaskResponseSchema,
   ErrorResponseSchema,
+  GenerateAnswerResponseSchema,
+  GetProposalResponseSchema,
   RunProposalCommandsResponseSchema,
   ReviseProposalResponseSchema,
   GetTaskResponseSchema,
@@ -12,12 +17,17 @@ import {
   CreateWorkspaceProjectResponseSchema,
   type CreateApprovalRequest,
   type CreateApprovalResponse,
+  type ApplyExportPlanResponse,
+  type CreateExportApprovalResponse,
+  type CreateExportPlanResponse,
   type ApplyProposalResponse,
   type RunProposalCommandsResponse,
   type ReviseProposalResponse,
   type CreateTaskRequest,
   type CreateProposalResponse,
   type CreateTaskResponse,
+  type GenerateAnswerResponse,
+  type GetProposalResponse,
   type GetTaskResponse,
   type ListTaskLogsResponse,
   type WorkspaceTreeResponse,
@@ -65,6 +75,23 @@ export class GatewayClient {
     return CreateProposalResponseSchema.parse(body);
   }
 
+  async generateAnswer(taskId: string): Promise<GenerateAnswerResponse> {
+    const response = await fetch(new URL(`/tasks/${taskId}/generate-answer`, this.baseUrl), {
+      method: "POST"
+    });
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return GenerateAnswerResponseSchema.parse(body);
+  }
+
   async createApproval(taskId: string, input: CreateApprovalRequest): Promise<CreateApprovalResponse> {
     const response = await fetch(new URL(`/tasks/${taskId}/approvals`, this.baseUrl), {
       method: "POST",
@@ -99,6 +126,21 @@ export class GatewayClient {
     }
 
     return GetTaskResponseSchema.parse(body);
+  }
+
+  async getProposal(proposalId: string): Promise<GetProposalResponse> {
+    const response = await fetch(new URL(`/proposals/${proposalId}`, this.baseUrl));
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return GetProposalResponseSchema.parse(body);
   }
 
   async listTaskLogs(taskId: string): Promise<ListTaskLogsResponse> {
@@ -158,6 +200,72 @@ export class GatewayClient {
     }
 
     return CreateWorkspaceProjectResponseSchema.parse(body);
+  }
+
+  async createExportPlan(input: { project: string; target: string; requestedBy: string }): Promise<CreateExportPlanResponse> {
+    const response = await fetch(new URL("/workspace/export-plan", this.baseUrl), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-discord-user-id": input.requestedBy
+      },
+      body: JSON.stringify({
+        project: input.project,
+        target: input.target
+      })
+    });
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return CreateExportPlanResponseSchema.parse(body);
+  }
+
+  async createExportApproval(
+    exportPlanId: string,
+    input: { action: "approve_export" | "reject_export"; approvedBy: string }
+  ): Promise<CreateExportApprovalResponse> {
+    const response = await fetch(new URL(`/workspace/export-plans/${exportPlanId}/approvals`, this.baseUrl), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify(input)
+    });
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return CreateExportApprovalResponseSchema.parse(body);
+  }
+
+  async applyExportPlan(exportPlanId: string): Promise<ApplyExportPlanResponse> {
+    const response = await fetch(new URL(`/workspace/export-plans/${exportPlanId}/apply`, this.baseUrl), {
+      method: "POST"
+    });
+
+    const body: unknown = await response.json();
+    if (!response.ok) {
+      const parsedError = ErrorResponseSchema.safeParse(body);
+      const message = parsedError.success
+        ? `${parsedError.data.error.code}: ${parsedError.data.error.message}`
+        : `Gateway request failed with status ${response.status}`;
+      throw new GatewayClientError(message, response.status);
+    }
+
+    return ApplyExportPlanResponseSchema.parse(body);
   }
 
   async applyProposal(taskId: string, proposalId: string): Promise<ApplyProposalResponse> {

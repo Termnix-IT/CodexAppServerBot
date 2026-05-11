@@ -52,9 +52,9 @@ type ThreadItem =
 export class CodexProposalService {
   constructor(private readonly options: ProposalServiceOptions) {}
 
-  async generateProposal(task: Task, revisionPrompt?: string): Promise<CreateProposalRequest> {
+  async generateProposal(task: Task, revisionPrompt?: string, cwd = this.options.workspacePath): Promise<CreateProposalRequest> {
     const thread = await this.options.transport.send<ThreadStartResult>("thread/start", {
-      cwd: this.options.workspacePath,
+      cwd,
       approvalPolicy: "never",
       approvalsReviewer: "user",
       sandbox: "read-only",
@@ -73,7 +73,7 @@ export class CodexProposalService {
           text_elements: []
         }
       ],
-      cwd: this.options.workspacePath,
+      cwd,
       approvalPolicy: "never",
       sandboxPolicy: {
         type: "readOnly",

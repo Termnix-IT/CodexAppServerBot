@@ -47,9 +47,41 @@ export function migrate(db: Database.Database): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS export_plans (
+      id TEXT PRIMARY KEY,
+      workspace_path TEXT NOT NULL,
+      project_name TEXT NOT NULL,
+      project_path TEXT NOT NULL,
+      target_label TEXT NOT NULL,
+      requested_by TEXT NOT NULL,
+      status TEXT NOT NULL,
+      total_files INTEGER NOT NULL,
+      total_bytes INTEGER NOT NULL,
+      max_entries INTEGER NOT NULL,
+      truncated INTEGER NOT NULL,
+      files_json TEXT NOT NULL,
+      approved_by TEXT,
+      approved_at TEXT,
+      applied_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_proposals_task_id ON proposals(task_id);
     CREATE INDEX IF NOT EXISTS idx_approvals_task_id ON approvals(task_id);
     CREATE INDEX IF NOT EXISTS idx_logs_task_id ON logs(task_id);
+    CREATE INDEX IF NOT EXISTS idx_export_plans_status ON export_plans(status);
   `);
+
+  addColumnIfMissing(db, "tasks", "project_alias", "TEXT");
+}
+
+function addColumnIfMissing(db: Database.Database, tableName: string, columnName: string, columnDefinition: string): void {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  if (rows.some((row) => row.name === columnName)) {
+    return;
+  }
+
+  db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefinition}`);
 }

@@ -1,6 +1,9 @@
 import { loadConfig } from "./config.js";
+import { CodexAnswerService } from "./codex/answerService.js";
 import { CodexProposalService } from "./codex/proposalService.js";
 import { StdioCodexTransport } from "./codex/stdioTransport.js";
+import { WsCodexTransport } from "./codex/wsTransport.js";
+import type { CodexTransport } from "./codex/transport.js";
 import { openDatabase } from "./db/database.js";
 import { loadEnv } from "./env.js";
 import { Repository } from "./db/repository.js";
@@ -10,9 +13,11 @@ loadEnv();
 const config = loadConfig();
 const db = openDatabase(config.databasePath);
 const repository = new Repository(db);
-const codexTransport = new StdioCodexTransport({
-  command: config.codexCommand,
-  requestTimeoutMs: config.codexRequestTimeoutMs
+const codexTransport = createCodexTransport(config);
+const answerService = new CodexAnswerService({
+  transport: codexTransport,
+  workspacePath: config.workspacePath,
+  turnTimeoutMs: config.codexTurnTimeoutMs
 });
 const proposalService = new CodexProposalService({
   transport: codexTransport,
@@ -22,16 +27,32 @@ const proposalService = new CodexProposalService({
 const server = buildServer({
   repository,
   codexTransport,
+  answerService,
   proposalService,
   workspacePath: config.workspacePath,
   commandAllowlist: config.commandAllowlist,
-  commandTimeoutMs: config.commandTimeoutMs
+  commandTimeoutMs: config.commandTimeoutMs,
+  exportTargets: config.exportTargets
 });
 
 async function shutdown(): Promise<void> {
   await server.close();
   await codexTransport.stop();
   db.close();
+}
+
+function createCodexTransport(config: ReturnType<typeof loadConfig>): CodexTransport {
+  if (config.codexTransport === "ws") {
+    return new WsCodexTransport({
+      url: config.codexAppServerWsUrl,
+      requestTimeoutMs: config.codexRequestTimeoutMs
+    });
+  }
+
+  return new StdioCodexTransport({
+    command: config.codexCommand,
+    requestTimeoutMs: config.codexRequestTimeoutMs
+  });
 }
 
 process.once("SIGINT", () => {

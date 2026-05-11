@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { redactSecrets } from "../security/redactSecrets.js";
+import { validatePatchPaths } from "../workspace/pathSafety.js";
 
 export interface ApplyPatchOptions {
   workspacePath: string;
@@ -15,11 +17,12 @@ export async function applyPatch({ workspacePath, patchText }: ApplyPatchOptions
     throw new PatchApplyError("Patch text is empty.");
   }
 
+  validatePatchPaths(workspacePath, normalizedPatch);
   await runGitApply(workspacePath, normalizedPatch, ["apply", "--check", "--whitespace=nowarn", "-"]);
   const applyResult = await runGitApply(workspacePath, normalizedPatch, ["apply", "--whitespace=nowarn", "-"]);
 
   return {
-    output: applyResult.output || "Patch applied successfully."
+    output: redactSecrets(applyResult.output || "Patch applied successfully.")
   };
 }
 
@@ -56,11 +59,11 @@ function runGitApply(workspacePath: string, patchText: string, args: string[]): 
     child.once("exit", (code) => {
       const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
       if (code !== 0) {
-        reject(new PatchApplyError(output || `git ${args.join(" ")} failed with exit code ${code ?? "null"}.`));
+        reject(new PatchApplyError(redactSecrets(output || `git ${args.join(" ")} failed with exit code ${code ?? "null"}.`)));
         return;
       }
 
-      resolve({ output });
+      resolve({ output: redactSecrets(output) });
     });
 
     child.stdin.end(patchText);

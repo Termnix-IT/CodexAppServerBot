@@ -8,10 +8,11 @@ import {
   type ButtonInteraction,
   type ModalSubmitInteraction
 } from "discord.js";
-import type { ApprovalAction } from "@codex-app-server-bot/shared";
+import type { ApprovalAction, ProposedCommand } from "@codex-app-server-bot/shared";
 import type { GatewayClient } from "../gateway/client.js";
 
 const CUSTOM_ID_PREFIX = "codex";
+const EXPORT_CUSTOM_ID_PREFIX = "codex-export";
 const REVISE_MODAL_PREFIX = "codex-revise";
 const REVISE_PROMPT_INPUT_ID = "prompt";
 
@@ -58,6 +59,10 @@ export function buildApprovalActionRow(
 
 export function isApprovalButton(customId: string): boolean {
   return customId.startsWith(`${CUSTOM_ID_PREFIX}:`);
+}
+
+export function isExportApprovalButton(customId: string): boolean {
+  return customId.startsWith(`${EXPORT_CUSTOM_ID_PREFIX}:`);
 }
 
 export function isReviseModal(customId: string): boolean {
@@ -147,6 +152,94 @@ export async function handleApprovalButton(
   });
 }
 
+export function buildExportApprovalActionRow(exportPlanId: string): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`${EXPORT_CUSTOM_ID_PREFIX}:ap:${exportPlanId}`)
+      .setLabel("Export を適用")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`${EXPORT_CUSTOM_ID_PREFIX}:rj:${exportPlanId}`)
+      .setLabel("Export を却下")
+      .setStyle(ButtonStyle.Danger)
+  );
+}
+
+export async function handleExportApprovalButton(
+  interaction: ButtonInteraction,
+  gatewayClient: GatewayClient
+): Promise<void> {
+  const parsed = parseExportApprovalCustomId(interaction.customId);
+  if (!parsed) {
+    await interaction.reply({
+      content: "不正な export approval button です。",
+      ephemeral: true
+    });
+    return;
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+
+  const approvalResponse = await gatewayClient.createExportApproval(parsed.exportPlanId, {
+    action: parsed.action,
+    approvedBy: interaction.user.id
+  });
+
+  if (parsed.action === "reject_export") {
+    await interaction.editReply({
+      content: [
+        "Export plan を却下しました。",
+        "",
+        `Export plan: \`${approvalResponse.exportPlan.exportPlanId}\``,
+        `状態: \`${approvalResponse.exportPlan.status}\``
+      ].join("\n")
+    });
+    return;
+  }
+
+  const applyResponse = await gatewayClient.applyExportPlan(parsed.exportPlanId);
+  await interaction.editReply({
+    content: [
+      "Export を適用しました。",
+      "",
+      `Export plan: \`${applyResponse.exportPlan.exportPlanId}\``,
+      `Project: \`${applyResponse.exportPlan.projectName}\``,
+      `Target label: \`${applyResponse.exportPlan.targetLabel}\``,
+      `状態: \`${applyResponse.exportPlan.status}\``,
+      "",
+      `Copied: \`${applyResponse.result.copiedFiles.length}\``,
+      `Skipped: \`${applyResponse.result.skippedFiles.length}\``,
+      "",
+      "Copied files:",
+      "```text",
+      truncateForCodeBlock(applyResponse.result.copiedFiles.join("\n") || "copied file はありません。", 1200),
+      "```"
+    ].join("\n")
+  });
+}
+
+function parseExportApprovalCustomId(customId: string):
+  | {
+      action: "approve_export" | "reject_export";
+      exportPlanId: string;
+    }
+  | undefined {
+  const [prefix, actionCode, exportPlanId] = customId.split(":");
+  if (prefix !== EXPORT_CUSTOM_ID_PREFIX || !exportPlanId) {
+    return undefined;
+  }
+
+  if (actionCode === "ap") {
+    return { action: "approve_export", exportPlanId };
+  }
+
+  if (actionCode === "rj") {
+    return { action: "reject_export", exportPlanId };
+  }
+
+  return undefined;
+}
+
 function buildApprovalCustomId(actionCode: ApprovalActionCode, taskId: string, proposalId: string): string {
   return `${CUSTOM_ID_PREFIX}:${actionCode}:${taskId}:${proposalId}`;
 }
@@ -213,6 +306,7 @@ export async function handleReviseModal(
       "修正版 proposal を作成しました。",
       "",
       `Task: \`${response.task.id}\``,
+      `Project: \`${response.task.projectAlias ?? "root"}\``,
       `却下した proposal: \`${response.rejectedProposal.id}\``,
       `新しい proposal: \`${response.proposal.id}\``,
       "",
@@ -222,6 +316,11 @@ export async function handleReviseModal(
       "差分:",
       "```diff",
       truncateForCodeBlock(response.proposal.patchText || "diff は検出されませんでした。", 1200),
+      "```",
+      "",
+      "Commands:",
+      "```text",
+      truncateForCodeBlock(formatProposedCommands(response.proposal.proposedCommands), 500),
       "```",
       "",
       "新しい proposal を承認する場合は下のボタンを選択してください。"
@@ -257,6 +356,14 @@ function parseReviseModalCustomId(customId: string):
   }
 
   return { taskId, proposalId };
+}
+
+function formatProposedCommands(commands: ProposedCommand[]): string {
+  if (commands.length === 0) {
+    return "No proposed commands.";
+  }
+
+  return commands.map((command) => `$ ${command.command}`).join("\n");
 }
 
 function formatCommandResults(

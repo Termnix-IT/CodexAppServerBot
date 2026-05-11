@@ -3,12 +3,13 @@ dist/
 *.tsbuildinfo
 
 data/
-workspace/
+/workspace/
 .tmp/
 
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 npm-debug.log*
 pnpm-debug.log*

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { CommandExecutionResult, ProposedCommand } from "@codex-app-server-bot/shared";
+import { redactCommandResult, redactSecrets } from "../security/redactSecrets.js";
 
 export interface RunProposedCommandsOptions {
   workspacePath: string;
@@ -83,18 +84,19 @@ function runCommand(workspacePath: string, command: string, timeoutMs: number): 
         stderr,
         durationMs: Date.now() - startedAt
       };
+      const redactedResult = redactCommandResult(result);
 
-      if (result.exitCode !== 0) {
-        reject(new CommandExecutionError(formatCommandFailure(result)));
+      if (redactedResult.exitCode !== 0) {
+        reject(new CommandExecutionError(formatCommandFailure(redactedResult)));
         return;
       }
 
-      resolve(result);
+      resolve(redactedResult);
     });
   });
 }
 
 function formatCommandFailure(result: CommandExecutionResult): string {
   const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n");
-  return [`Command failed: ${result.command}`, `Exit code: ${result.exitCode}`, output].filter(Boolean).join("\n");
+  return redactSecrets([`Command failed: ${result.command}`, `Exit code: ${result.exitCode}`, output].filter(Boolean).join("\n"));
 }

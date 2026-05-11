@@ -1,7 +1,14 @@
 import type { Interaction } from "discord.js";
 import type { BotConfig } from "../config.js";
 import type { GatewayClient } from "../gateway/client.js";
-import { handleApprovalButton, handleReviseModal, isApprovalButton, isReviseModal } from "./approvalButtons.js";
+import {
+  handleApprovalButton,
+  handleExportApprovalButton,
+  handleReviseModal,
+  isApprovalButton,
+  isExportApprovalButton,
+  isReviseModal
+} from "./approvalButtons.js";
 import { handleCodexCommand } from "./codex.js";
 
 interface HandleInteractionOptions {
@@ -17,6 +24,11 @@ export async function handleInteraction({
 }: HandleInteractionOptions): Promise<void> {
   if (interaction.isButton() && isApprovalButton(interaction.customId)) {
     await handleApprovalButton(interaction, gatewayClient);
+    return;
+  }
+
+  if (interaction.isButton() && isExportApprovalButton(interaction.customId)) {
+    await handleExportApprovalButton(interaction, gatewayClient);
     return;
   }
 
