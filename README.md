@@ -16,11 +16,11 @@ Discord から CodexAppServer を活用する、自分用の開発補助 Bot プ
 - package manager は `pnpm workspace` を使う予定
 - Discord Bot は `discord.js` を使う予定
 - Codex Gateway は `Fastify`, `better-sqlite3`, `zod` を使う予定
-- 初期 MVP では `codex-gateway` が `codex app-server --listen stdio://` を child process として起動する
-- 将来的な Docker 展開時に `ws://` 接続へ拡張する
+- local 開発では `codex-gateway` が `codex app-server --listen stdio://` を child process として起動する
+- Docker 展開では `discord-bot`, `codex-gateway`, `codex app-server` を分離し、Gateway から `ws://` で接続する
 - ファイル編集と shell command 実行は Discord 上の button 承認を必須にする
 
-## Planned Architecture
+## Architecture
 
 ```text
 Discord
@@ -34,7 +34,17 @@ codex app-server
 workspace
 ```
 
-将来的な Docker 展開では、`discord-bot`, `codex-gateway`, `codex app-server` を分離する想定です。
+Docker 展開では次の構成を使います。
+
+```text
+discord-bot container
+  ↓ HTTP
+codex-gateway container
+  ↓ ws://
+codex-app-server container
+  ↓ bind mount
+workspace
+```
 
 ## Planned Commands
 
@@ -43,12 +53,15 @@ workspace
 /codex plan     実装方針の作成
 /codex propose  変更差分の提案
 /codex status   task 状態確認
+/codex proposal proposal 詳細と保存済み patch 確認
 /codex logs     task log 確認
 /codex workspace workspace folder 状況確認
 /codex workspace-create workspace 直下に作業用 folder 作成
+/codex export-plan workspace project の取り込み計画表示
 ```
 
-初期 MVP では `/codex propose`, `/codex status`, `/codex logs`, `/codex workspace`, `/codex workspace-create` を実装済みです。
+現在は `/codex ask`, `/codex plan`, `/codex propose`, `/codex status`, `/codex proposal`, `/codex logs`, `/codex workspace`, `/codex workspace-create`, `/codex export-plan` を実装済みです。
+`/codex ask`, `/codex plan`, `/codex propose` は任意の `project` option で `WORKSPACE_PATH/<project>` を対象にできます。
 
 ## Approval Flow
 
@@ -114,7 +127,7 @@ CODEX_REQUEST_TIMEOUT_MS=60000
 
 3. `WORKSPACE_PATH` に対象 repo を配置します。
 
-初期 MVP は 1 repo 固定です。`WORKSPACE_PATH` は `git apply` と proposed command 実行の作業ディレクトリになります。
+`WORKSPACE_PATH` は固定 workspace root です。`project` option を未指定にした場合はこの root が `git apply` と proposed command 実行の作業ディレクトリになります。`project` option を指定した場合は `WORKSPACE_PATH/<project>` が対象になります。
 
 4. Gateway を起動します。
 
@@ -131,6 +144,36 @@ corepack pnpm dev:bot
 Bot 起動時に slash command を登録します。開発中は `DISCORD_GUILD_ID` を設定すると guild-scoped registration になり、反映が速くなります。
 `dev:gateway` / `dev:bot` は app package directory から実行されますが、起動時に親 directory をたどって repository root の `.env` を読み込みます。
 
+## Docker Setup
+
+Docker では `docker-compose.yml` が `discord-bot`, `codex-gateway`, `codex-app-server` を分離して起動します。Gateway は `CODEX_TRANSPORT=ws` で `codex-app-server` service に接続します。
+
+1. `.env.docker.example` を参考に `.env.docker` を作成します。
+
+```text
+DISCORD_TOKEN=
+DISCORD_CLIENT_ID=
+DISCORD_GUILD_ID=
+```
+
+2. host 側に mount される directory を用意します。
+
+```text
+workspace/
+data/
+exports/
+```
+
+3. image を build して起動します。
+
+```text
+docker compose --env-file .env.docker up --build
+```
+
+`workspace/` は container 内の `/workspace` に mount され、`data/` は `/data` に mount されます。`codex-app-server` の `CODEX_HOME` は named volume `codex-home` に保存されます。Codex CLI の認証が必要な場合は、起動後に `codex-app-server` container 内で認証するか、運用環境に合わせて `CODEX_HOME` の volume 設定を調整してください。
+
+export 承認フローを Docker で使う場合は、`EXPORT_TARGETS=main=/exports/main` のように container 内 path を指定し、対応する directory を host 側の `exports/` 配下に用意します。
+
 ## Smoke Checks
 
 Gateway 単体の確認:
@@ -143,11 +186,16 @@ curl http://127.0.0.1:3000/codex/health
 Discord からの確認:
 
 ```text
+/codex ask prompt:この repo の構成を短く説明して
+/codex plan prompt:README の構成を整理する実装方針を作って
 /codex propose prompt:README に短い説明を追加して
-/codex status task_id:<Task ID>
-/codex logs task_id:<Task ID>
-/codex workspace depth:2
 /codex workspace-create name:my-project
+/codex propose project:my-project prompt:README に短い説明を追加して
+/codex status task_id:<Task ID>
+/codex proposal proposal_id:<Proposal ID> patch_part:1
+/codex logs task_id:<Task ID> part:1
+/codex workspace depth:2
+/codex export-plan project:my-project target:main-repo
 ```
 
 期待する流れ:
@@ -160,6 +208,12 @@ proposal 表示
 → 新規作業場所が必要なら `/codex workspace-create` で固定 workspace 直下に folder 作成
 ```
 
+`/codex ask` と `/codex plan` は read-only sandbox で Codex turn を開始し、patch proposal は作らず回答本文を Discord に返します。長文回答の全文は Gateway log に保存され、`/codex logs` で確認できます。
+`/codex proposal` は保存済み proposal の summary / command / patch を表示します。Discord の文字数上限に収めるため、長い patch は `patch_part` で分割参照します。`/codex logs` も `part` で長い log を分割参照できます。
+`project` option は `/codex workspace-create` と同じ名前制約を使い、存在する directory のみ対象にできます。
+`/codex export-plan` は workspace project の file manifest と合計サイズを表示するだけで、copy / merge は実行しません。`target` は取り込み先を表す label で、path としては扱いません。
+`EXPORT_TARGETS` に `label=path` を設定すると、`/codex export-plan` の承認 button から export を適用できます。適用時は既存 file と内容が違う場合に conflict として停止し、上書きはしません。
+
 ## Environment Variables
 
 ```text
@@ -171,8 +225,12 @@ HOST                         Gateway bind host
 PORT                         Gateway port
 WORKSPACE_ID                 initial value: default
 WORKSPACE_PATH               patch apply / command execution target repo
+REQUIRE_WORKSPACE_PATH_EXISTS true にすると Gateway 起動時に WORKSPACE_PATH の存在と directory であることを検査
 DATABASE_PATH                SQLite database path
+EXPORT_TARGETS               comma-separated export targets, example: main=C:\path\to\repo
+CODEX_TRANSPORT              stdio or ws (default: stdio)
 CODEX_COMMAND                codex command path/name
+CODEX_APP_SERVER_WS_URL      CODEX_TRANSPORT=ws の接続先 URL
 CODEX_REQUEST_TIMEOUT_MS     app-server request timeout (default: 60000)
 CODEX_TURN_TIMEOUT_MS        Codex proposal turn timeout
 COMMAND_TIMEOUT_MS           proposed command timeout
@@ -198,8 +256,11 @@ GET  /health
 GET  /codex/health
 GET  /workspace/tree
 POST /workspace/projects
+POST /workspace/export-plan
 POST /tasks
 GET  /tasks/:taskId
+GET  /proposals/:proposalId
+POST /tasks/:taskId/generate-answer
 POST /tasks/:taskId/generate-proposal
 POST /tasks/:taskId/proposals
 POST /tasks/:taskId/approvals
@@ -210,7 +271,14 @@ GET  /tasks/:taskId/logs
 ```
 
 `/codex/health` は `codex app-server --listen stdio://` を起動し、`initialize` request/response を確認します。
+`/proposals/:proposalId` は保存済み proposal と紐づく task を返し、Discord 側の `/codex proposal` で分割表示します。
+`/workspace/export-plan` は `WORKSPACE_PATH/<project>` を読み取り、除外対象を除いた file manifest を保存します。`/workspace/export-plans/:exportPlanId/approvals` と `/workspace/export-plans/:exportPlanId/apply` は original requester の明示承認後に、設定済み `EXPORT_TARGETS` の target へ file copy を実行します。
+`/tasks/:taskId/generate-answer` は ask/plan task 用に read-only sandbox の Codex turn を開始し、回答本文を task log に保存します。
 `/tasks/:taskId/generate-proposal` は read-only sandbox の Codex turn を開始し、final message から diff code block を抽出して proposal として保存します。
+Gateway が Discord に返す回答、proposal 表示、patch apply 出力、command output、task log、error message は token / secret らしき値を `[REDACTED]` に置換します。
+`WORKSPACE_PATH` は Gateway 設定読み込み時に absolute path 化されます。`REQUIRE_WORKSPACE_PATH_EXISTS=true` を設定すると起動時に存在確認を行い、patch apply 前には unified diff 内の path が workspace 外へ出ないことを検査します。
+task には `projectAlias` が保存されます。未指定時は workspace root、指定時は `WORKSPACE_PATH/<projectAlias>` を Codex turn / patch apply / command execution の cwd として使います。
+`CODEX_TRANSPORT=stdio` では Gateway が `codex app-server --listen stdio://` を child process として起動します。`CODEX_TRANSPORT=ws` では `CODEX_APP_SERVER_WS_URL` に接続し、同じ Codex transport interface で initialize / request / notification を扱います。
 
 ## Planned Repository Structure
 
@@ -225,7 +293,7 @@ packages/
 
 ## Notes
 
-- 初期 workspace は 1 repo 固定です。
+- workspace root は固定ですが、`project` option で root 直下の project folder を作業対象にできます。
 - shell command は承認制かつ allowlist 方式を想定します。
 - command allowlist は `COMMAND_ALLOWLIST` で comma-separated string として上書きできます。
 - `git push`, deploy, secret 表示は MVP 外です。

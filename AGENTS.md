@@ -3,7 +3,7 @@
 ## Project Overview
 
 - This repository is for a personal Discord Bot that uses CodexAppServer as a development assistant.
-- The project has an initial MVP implementation for Discord-driven Codex proposal, approval, patch application, command execution, revision, task status/log inspection, and fixed-workspace folder operations.
+- The project has an initial MVP implementation for Discord-driven read-only ask/plan responses, Codex proposal, proposal detail inspection, approval, patch application, command execution, revision, task status/log inspection, fixed-workspace folder operations, project alias targeting under the fixed workspace root, and export plan display.
 - `設計メモ.md` is an uncommitted roadmap note for future implementation ideas, not the source of truth for implemented behavior.
 - User-facing discussion and documentation should be Japanese by default.
 - Keep code, commands, paths, API names, JSON keys, package names, and other technical identifiers in English.
@@ -13,6 +13,8 @@
 - `設計メモ.md`: local roadmap notes for remaining/future work. It is intentionally not part of the current commit set.
 - `README.md`: project overview, setup, environment variables, and local operation notes.
 - `.env.example`: local environment variable template. Do not commit `.env`.
+- `.env.docker.example`: Docker Compose environment variable template. Do not commit `.env.docker`.
+- `Dockerfile`, `docker-compose.yml`, `.dockerignore`: Docker deployment files for separated Bot / Gateway / Codex app-server services.
 - `package.json`, `pnpm-workspace.yaml`, and `tsconfig.base.json`: workspace-level TypeScript project setup.
 - `packages/shared/`: shared TypeScript types and zod schemas.
 - `apps/codex-gateway/`: Fastify API, SQLite repository, Codex stdio transport, proposal generation, patch application, allowlisted command execution, task logs/status, and workspace tree/project-folder APIs.
@@ -42,12 +44,13 @@ packages/
 ```
 
 - `apps/discord-bot/`: Discord commands, interactions, and message formatting.
-- `apps/discord-bot/src/commands/codex.ts`: `/codex propose`, `/codex status`, `/codex logs`, `/codex workspace`, and `/codex workspace-create` slash command definitions.
+- `apps/discord-bot/src/commands/codex.ts`: `/codex ask`, `/codex plan`, `/codex propose`, `/codex status`, `/codex proposal`, `/codex logs`, `/codex workspace`, `/codex workspace-create`, and `/codex export-plan` slash command definitions.
 - `apps/discord-bot/src/gateway/client.ts`: typed HTTP client for the Gateway API.
 - `apps/discord-bot/src/interactions/approvalButtons.ts`: Discord approval button custom IDs and approval API calls.
 - `apps/discord-bot/src/env.ts`: loads `.env` by walking up parent directories from the package cwd.
 - `apps/codex-gateway/`: task API, approval state, SQLite storage, Codex transport, patch application, command execution, workspace tree, and workspace project-folder creation.
-- `apps/codex-gateway/src/codex/`: Codex transport interface and `stdio` implementation.
+- `apps/codex-gateway/src/codex/`: Codex transport interface, `stdio` implementation, read-only answer generation, and proposal generation.
+- `apps/codex-gateway/src/codex/answerService.ts`: creates read-only Codex answer turns for `/codex ask` and `/codex plan`, without creating patch proposals.
 - `apps/codex-gateway/src/codex/proposalService.ts`: creates read-only Codex proposal turns and extracts diff/code blocks into proposals.
 - `apps/codex-gateway/src/patch/applyPatch.ts`: applies approved unified diffs with `git apply --check` followed by `git apply`.
 - `apps/codex-gateway/src/commands/runCommands.ts`: runs proposed commands only when they are included in the configured allowlist.
@@ -57,12 +60,12 @@ packages/
 ## Design Constraints
 
 - Discord Bot and Codex Gateway should both be implemented in TypeScript.
-- MVP transport should use `codex app-server --listen stdio://` via child process.
-- Docker-oriented future transport should support `ws://` Codex app-server connections.
+- Local MVP transport should use `codex app-server --listen stdio://` via child process.
+- Docker-oriented transport uses `CODEX_TRANSPORT=ws` and `CODEX_APP_SERVER_WS_URL` for `ws://` Codex app-server connections.
 - Keep Codex transport behind an interface so `stdio` and `ws` can be swapped by config.
 - Initial workspace support is one fixed workspace root with `WORKSPACE_ID=default` and `WORKSPACE_PATH`.
 - New work should stay under the fixed workspace root. `/codex workspace-create` may create project folders directly under that root.
-- Preserve an extension path for multiple project folders via `project_alias`, but do not allow arbitrary paths.
+- Multiple project folders are supported through task `projectAlias`; do not allow arbitrary paths.
 - Gateway and Bot run from package directories during `pnpm --filter ... dev`, so `.env` loading must continue to work from nested cwd.
 
 ## Safety And Approval Rules
@@ -73,12 +76,17 @@ packages/
 - Shell commands must be approval-gated.
 - Use an allowlist for shell commands in the MVP.
 - Do not include `git push`, deploy operations, or secret display in the MVP.
+- `/codex export-plan` may copy files only through the explicit `Approve Export` button and only to configured `EXPORT_TARGETS`.
+- Export apply must not overwrite conflicting target files; differing existing files must stop the export as conflicts.
 - Only the original Discord requester should be able to approve, reject, or revise a proposal.
 - Patch application must only happen after task and proposal status are both `approved`.
+- Patch application must reject unified diff paths that are absolute or escape `WORKSPACE_PATH`.
+- Task `projectAlias` must resolve to an existing directory directly under `WORKSPACE_PATH`.
 - Proposed command execution must only happen after the proposal has been applied.
 - Revise should reject the previous proposal and create a new `waiting_approval` proposal from the additional instruction.
 - `Approve Patch & Test` must apply the patch first, then run only the proposal commands accepted by `COMMAND_ALLOWLIST`.
 - Empty patch proposals must not expose patch approval buttons, and the Gateway must reject patch approval for proposals without patch text.
+- Gateway responses and logs that can reach Discord must redact token / secret-like values before storage or display.
 - Workspace folder creation must remain constrained to safe project names under `WORKSPACE_PATH`.
 
 ## Coding Conventions
@@ -96,7 +104,12 @@ packages/
 - `corepack pnpm test`: run tests for all workspace packages.
 - `corepack pnpm dev:gateway`: run the Codex Gateway dev server.
 - `corepack pnpm dev:bot`: register Discord commands and run the Discord Bot.
+- `docker compose --env-file .env.docker up --build`: build and run separated Docker services.
 - `.env.example`: environment variable template for local operation.
+- `.env.docker.example`: environment variable template for Docker Compose operation.
+- `REQUIRE_WORKSPACE_PATH_EXISTS=true`: optional Gateway startup check that requires `WORKSPACE_PATH` to exist and be a directory.
+- `CODEX_TRANSPORT=stdio|ws`: selects child-process stdio or WebSocket Codex app-server transport.
+- `EXPORT_TARGETS=label=path,...`: fixed export target allowlist used by `/codex export-plan` approval flow.
 
 Gateway smoke checks:
 
@@ -109,10 +122,14 @@ Main Discord commands:
 
 ```text
 /codex propose
+/codex ask
+/codex plan
 /codex status
+/codex proposal
 /codex logs
 /codex workspace
 /codex workspace-create
+/codex export-plan
 ```
 
 ## Agent Workflow Notes

@@ -1,0 +1,65 @@
+services:
+  codex-app-server:
+    build:
+      context: .
+      target: codex-app-server
+    environment:
+      CODEX_HOME: /codex-home
+    volumes:
+      - codex-home:/codex-home
+      - ./workspace:/workspace
+    working_dir: /workspace
+    restart: unless-stopped
+
+  codex-gateway:
+    build:
+      context: .
+      target: codex-gateway
+    environment:
+      WORKSPACE_ID: ${WORKSPACE_ID:-default}
+      HOST: 0.0.0.0
+      PORT: 3000
+      CODEX_TRANSPORT: ws
+      CODEX_APP_SERVER_WS_URL: ws://codex-app-server:3001
+      CODEX_REQUEST_TIMEOUT_MS: ${CODEX_REQUEST_TIMEOUT_MS:-60000}
+      CODEX_TURN_TIMEOUT_MS: ${CODEX_TURN_TIMEOUT_MS:-120000}
+      WORKSPACE_PATH: /workspace
+      DATABASE_PATH: /data/app.sqlite
+      REQUIRE_WORKSPACE_PATH_EXISTS: "true"
+      EXPORT_TARGETS: ${EXPORT_TARGETS:-}
+      APPLY_PATCH_ON_APPROVAL: ${APPLY_PATCH_ON_APPROVAL:-true}
+      COMMAND_TIMEOUT_MS: ${COMMAND_TIMEOUT_MS:-120000}
+      COMMAND_ALLOWLIST: ${COMMAND_ALLOWLIST:-npm test,npm run test,npm run build,npm run lint,pnpm test,pnpm build,pnpm lint}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+      - ./workspace:/workspace
+      - ./exports:/exports
+    depends_on:
+      - codex-app-server
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  discord-bot:
+    build:
+      context: .
+      target: discord-bot
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      WORKSPACE_ID: ${WORKSPACE_ID:-default}
+      CODEX_GATEWAY_URL: http://codex-gateway:3000
+    depends_on:
+      codex-gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  codex-home:

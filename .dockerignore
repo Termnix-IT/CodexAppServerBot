@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+!.env.example
+!.env.docker.example
+node_modules
+dist
+*.tsbuildinfo
+data
+workspace
+exports
+.tmp
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
