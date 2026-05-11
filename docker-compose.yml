@@ -7,7 +7,7 @@ services:
       CODEX_HOME: /codex-home
     volumes:
       - codex-home:/codex-home
-      - ./workspace:/workspace
+      - "${WORKSPACE_HOST_PATH:-./workspace}:/workspace"
     working_dir: /workspace
     restart: unless-stopped
 
@@ -34,7 +34,7 @@ services:
       - "3000:3000"
     volumes:
       - ./data:/data
-      - ./workspace:/workspace
+      - "${WORKSPACE_HOST_PATH:-./workspace}:/workspace"
       - ./exports:/exports
     depends_on:
       - codex-app-server
@@ -56,6 +56,7 @@ services:
       DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
       WORKSPACE_ID: ${WORKSPACE_ID:-default}
       CODEX_GATEWAY_URL: http://codex-gateway:3000
+      DEFAULT_EXPORT_TARGET: ${DEFAULT_EXPORT_TARGET:-}
     depends_on:
       codex-gateway:
         condition: service_healthy

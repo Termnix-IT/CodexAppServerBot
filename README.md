@@ -157,23 +157,26 @@ Docker では `docker-compose.yml` が `discord-bot`, `codex-gateway`, `codex-ap
 DISCORD_TOKEN=
 DISCORD_CLIENT_ID=
 DISCORD_GUILD_ID=
+WORKSPACE_HOST_PATH=C:/path/to/workspace
+EXPORT_TARGETS=main=/exports/main
+DEFAULT_EXPORT_TARGET=main
 ```
 
 2. host 側に mount される directory を用意します。
 
 ```text
-workspace/
+<WORKSPACE_HOST_PATH の directory>
 data/
-exports/
+exports/main/
 ```
 
 3. image を build して起動します。
 
 ```text
-docker compose --env-file .env.docker up --build
+docker compose --env-file .env.docker up -d --build
 ```
 
-`workspace/` は container 内の `/workspace` に mount され、`data/` は `/data` に mount されます。`codex-app-server` の `CODEX_HOME` は named volume `codex-home` に保存されます。Codex CLI の認証が必要な場合は、起動後に `codex-app-server` container 内で認証するか、運用環境に合わせて `CODEX_HOME` の volume 設定を調整してください。
+`WORKSPACE_HOST_PATH` は container 内の `/workspace` に mount され、`data/` は `/data` に mount されます。Windows path を指定する場合は `C:/Users/...` のように forward slash を使います。`codex-app-server` の `CODEX_HOME` は named volume `codex-home` に保存されます。Codex CLI の認証が必要な場合は、起動後に `codex-app-server` container 内で認証するか、運用環境に合わせて `CODEX_HOME` の volume 設定を調整してください。
 
 export 承認フローを Docker で使う場合は、`EXPORT_TARGETS=main=/exports/main` のように container 内 path を指定し、対応する directory を host 側の `exports/` 配下に用意します。
 
@@ -191,7 +194,7 @@ SQLite は host 側の `data/app.sqlite` に保存されます。Bot/Gateway を
 docker compose --env-file .env.docker stop discord-bot codex-gateway
 ```
 
-`workspace/`, `data/`, `exports/` は host bind mount です。Linux container から書き込むため、host 側で Docker Desktop が書き込める権限にしてください。Windows path と container path は一致しないため、`.env.docker` の `EXPORT_TARGETS` は `/exports/...` のような container 内 path を指定します。
+`WORKSPACE_HOST_PATH`, `data/`, `exports/` は host bind mount です。Linux container から書き込むため、host 側で Docker Desktop が書き込める権限にしてください。Windows path と container path は一致しないため、`.env.docker` の `EXPORT_TARGETS` は `/exports/...` のような container 内 path を指定します。
 
 ## Smoke Checks
 

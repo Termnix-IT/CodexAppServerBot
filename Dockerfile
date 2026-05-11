@@ -57,7 +57,7 @@ WORKDIR /workspace
 ENV CODEX_HOME=/codex-home
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates git \
+  && apt-get install -y --no-install-recommends ca-certificates git bubblewrap \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g "${CODEX_CLI_PACKAGE}"
 

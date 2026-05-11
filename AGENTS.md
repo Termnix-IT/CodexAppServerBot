@@ -14,7 +14,7 @@
 - `README.md`: project overview, setup, environment variables, and local operation notes.
 - `.env.example`: local environment variable template. Do not commit `.env`.
 - `.env.docker.example`: Docker Compose environment variable template. Do not commit `.env.docker`.
-- `Dockerfile`, `docker-compose.yml`, `.dockerignore`: Docker deployment files for separated Bot / Gateway / Codex app-server services.
+- `Dockerfile`, `docker-compose.yml`, `.dockerignore`: Docker deployment files for separated Bot / Gateway / Codex app-server services. Docker Compose mounts `WORKSPACE_HOST_PATH` into containers as `/workspace`, passes `EXPORT_TARGETS` to the Gateway, and passes `DEFAULT_EXPORT_TARGET` to the Bot.
 - `package.json`, `pnpm-workspace.yaml`, and `tsconfig.base.json`: workspace-level TypeScript project setup.
 - `packages/shared/`: shared TypeScript types and zod schemas.
 - `apps/codex-gateway/`: Fastify API, SQLite repository, Codex stdio transport, proposal generation, patch application, allowlisted command execution, task logs/status, and workspace tree/project-folder APIs.
@@ -63,6 +63,8 @@ packages/
 - Discord Bot and Codex Gateway should both be implemented in TypeScript.
 - Local MVP transport should use `codex app-server --listen stdio://` via child process.
 - Docker-oriented transport uses `CODEX_TRANSPORT=ws` and `CODEX_APP_SERVER_WS_URL` for `ws://` Codex app-server connections.
+- Docker Compose uses `WORKSPACE_HOST_PATH` as the host bind mount for container `/workspace`; the tracked default is `./workspace`, while local absolute paths should stay in ignored `.env.docker`.
+- The Docker `codex-app-server` image installs `bubblewrap` for Codex sandbox support.
 - Keep Codex transport behind an interface so `stdio` and `ws` can be swapped by config.
 - Initial workspace support is one fixed workspace root with `WORKSPACE_ID=default` and `WORKSPACE_PATH`.
 - New work should stay under the fixed workspace root. `/codex workspace-create` may create project folders directly under that root.
