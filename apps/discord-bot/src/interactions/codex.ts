@@ -317,6 +317,7 @@ async function handleExportPlanCommand({
       `Files: \`${response.totalFiles}\``,
       `Total size: \`${formatBytes(response.totalBytes)}\``,
       response.truncated ? `表示: \`${response.files.length}/${response.totalFiles}\` (省略あり)` : `表示: \`${response.files.length}/${response.totalFiles}\``,
+      response.truncated ? "Files が省略されているため、この plan は適用できません。対象を減らして作り直してください。" : undefined,
       "",
       "Target preview:",
       "```text",
@@ -328,9 +329,13 @@ async function handleExportPlanCommand({
       truncateForDiscordCodeBlock(formatExportPlanFiles(response.files), 1500),
       "```",
       "",
-      "適用する場合は下のボタンで明示承認してください。既存 file と内容が違う場合は conflict として停止します。"
-    ].join("\n"),
-    components: [buildExportApprovalActionRow(response.exportPlanId)]
+      response.truncated
+        ? "この plan は却下して、対象 file 数を減らしてから作り直してください。"
+        : "適用する場合は下のボタンで明示承認してください。既存 file と内容が違う場合は conflict として停止します。"
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    components: [buildExportApprovalActionRow(response.exportPlanId, !response.truncated)]
   });
 }
 

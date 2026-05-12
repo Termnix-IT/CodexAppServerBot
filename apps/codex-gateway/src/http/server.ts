@@ -241,6 +241,15 @@ export function buildServer({
         });
       }
 
+      if (body.action === "approve_export" && exportPlan.truncated) {
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_PLAN_TRUNCATED",
+            message: "Truncated export plans cannot be approved because their stored file list is incomplete."
+          }
+        });
+      }
+
       const status = body.action === "approve_export" ? "approved" : "rejected";
       const updatedExportPlan = repository.setExportPlanStatus(exportPlan.exportPlanId, status, body.approvedBy);
       return reply.status(201).send({ exportPlan: updatedExportPlan });
@@ -266,6 +275,15 @@ export function buildServer({
           error: {
             code: "EXPORT_PLAN_NOT_APPROVED",
             message: "Export plan must be approved before applying."
+          }
+        });
+      }
+
+      if (exportPlan.truncated) {
+        return reply.status(409).send({
+          error: {
+            code: "EXPORT_PLAN_TRUNCATED",
+            message: "Truncated export plans cannot be applied because their stored file list is incomplete."
           }
         });
       }

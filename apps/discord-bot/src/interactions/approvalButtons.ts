@@ -182,12 +182,19 @@ export async function handleApprovalButton(
   });
 }
 
-export function buildExportApprovalActionRow(exportPlanId: string): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`${EXPORT_CUSTOM_ID_PREFIX}:ap:${exportPlanId}`)
-      .setLabel("Export を適用")
-      .setStyle(ButtonStyle.Success),
+export function buildExportApprovalActionRow(exportPlanId: string, canApplyExport = true): ActionRowBuilder<ButtonBuilder> {
+  const row = new ActionRowBuilder<ButtonBuilder>();
+
+  if (canApplyExport) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${EXPORT_CUSTOM_ID_PREFIX}:ap:${exportPlanId}`)
+        .setLabel("Export を適用")
+        .setStyle(ButtonStyle.Success)
+    );
+  }
+
+  return row.addComponents(
     new ButtonBuilder()
       .setCustomId(`${EXPORT_CUSTOM_ID_PREFIX}:rj:${exportPlanId}`)
       .setLabel("Export を却下")
@@ -264,11 +271,16 @@ export async function handlePostImplementationButton(
         `Project: \`${response.projectName}\``,
         `Target label: \`${response.targetLabel}\``,
         `Files: \`${response.totalFiles}\``,
+        response.truncated ? "Files が省略されているため、この plan は適用できません。対象を減らして作り直してください。" : undefined,
         `Conflicts: \`${response.targetPreview?.conflictFiles.length ?? 0}\``,
         "",
-        "適用する場合は下のボタンで明示承認してください。"
-      ].join("\n"),
-      components: [buildExportApprovalActionRow(response.exportPlanId)]
+        response.truncated
+          ? "この plan は却下して、対象 file 数を減らしてから作り直してください。"
+          : "適用する場合は下のボタンで明示承認してください。"
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      components: [buildExportApprovalActionRow(response.exportPlanId, !response.truncated)]
     });
     return;
   }
