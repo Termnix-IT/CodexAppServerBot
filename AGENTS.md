@@ -3,7 +3,7 @@
 ## Project Overview
 
 - This repository is for a personal Discord Bot that uses CodexAppServer as a development assistant.
-- The project has an initial MVP implementation for Discord-driven read-only ask/plan responses, read-only implementation proposals, approval-gated Codex implementation execution, proposal detail inspection, legacy patch application, legacy command execution, revision, task status/log inspection, fixed-workspace folder operations, project alias targeting under the fixed workspace root, and export plan display.
+- The project has an initial MVP implementation for Discord-driven read-only ask/plan responses, read-only implementation proposals, approval-gated Codex implementation execution, proposal detail inspection, legacy patch application, legacy command execution, revision, task status/log inspection, fixed-workspace folder operations, project alias targeting under the fixed workspace root, and export plan display/approval/application.
 - `設計メモ.md` is an uncommitted roadmap note for future implementation ideas, not the source of truth for implemented behavior.
 - User-facing discussion and documentation should be Japanese by default.
 - Keep code, commands, paths, API names, JSON keys, package names, and other technical identifiers in English.
@@ -81,6 +81,7 @@ packages/
 - Do not include `git push`, deploy operations, or secret display in the MVP.
 - `/codex export-plan` may copy files only through the explicit `Approve Export` button and only to configured `EXPORT_TARGETS`.
 - Export apply must not overwrite conflicting target files; differing existing files must stop the export as conflicts.
+- Truncated export plans must not expose apply buttons and must be rejected by Gateway approval/apply endpoints because their stored file list is incomplete.
 - Only the original Discord requester should be able to approve, reject, or revise a proposal.
 - Implementation execution must only happen after task and proposal status are both `approved`.
 - Patch application must only happen after task and proposal status are both `approved`.

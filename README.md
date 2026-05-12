@@ -61,7 +61,7 @@ workspace
 /codex export-plan workspace project の取り込み計画表示
 ```
 
-現在は `/codex ask`, `/codex plan`, `/codex propose`, `/codex status`, `/codex proposal`, `/codex logs`, `/codex workspace`, `/codex workspace-create`, `/codex export-plan` を実装済みです。
+現在は `/codex ask`, `/codex plan`, `/codex propose`, `/codex status`, `/codex proposal`, `/codex logs`, `/codex diff`, `/codex workspace`, `/codex workspace-create`, `/codex export-plan` を実装済みです。
 `/codex ask`, `/codex plan`, `/codex propose` は任意の `project` option で `WORKSPACE_PATH/<project>` を対象にできます。
 
 ## Approval Flow
@@ -238,7 +238,7 @@ proposal 表示
 `/codex proposal` は保存済み proposal の summary / command / patch を表示します。旧 patch proposal の長い patch は `patch_part` で分割参照できます。`/codex logs` も `part` で長い log を分割参照できます。
 `project` option は `/codex workspace-create` と同じ名前制約を使い、存在する directory のみ対象にできます。
 `/codex export-plan` は workspace project の file manifest、合計サイズ、target との照合結果を表示するだけで、copy / merge は実行しません。`target` は取り込み先を表す label で、path としては扱いません。
-`EXPORT_TARGETS` に `label=path` を設定すると、`/codex export-plan` の承認 button から export を適用できます。適用時は新規 file、同一 file、conflict file を分けて扱い、既存 file と内容が違う場合は conflict として停止し、上書きはしません。
+`EXPORT_TARGETS` に `label=path` を設定すると、`/codex export-plan` の承認 button から export を適用できます。適用時は新規 file、同一 file、conflict file を分けて扱い、既存 file と内容が違う場合は conflict として停止し、上書きはしません。file manifest が上限で省略された truncated plan は file list が不完全なため承認・適用できません。
 
 ## Environment Variables
 
@@ -301,7 +301,7 @@ GET  /tasks/:taskId/logs
 
 `/codex/health` は `codex app-server --listen stdio://` を起動し、`initialize` request/response を確認します。
 `/proposals/:proposalId` は保存済み proposal と紐づく task を返し、Discord 側の `/codex proposal` で分割表示します。
-`/workspace/export-plan` は `WORKSPACE_PATH/<project>` を読み取り、除外対象を除いた file manifest と target preview を保存します。`/workspace/export-plans/:exportPlanId/approvals` と `/workspace/export-plans/:exportPlanId/apply` は original requester の明示承認後に、設定済み `EXPORT_TARGETS` の target へ file copy を実行します。
+`/workspace/export-plan` は `WORKSPACE_PATH/<project>` を読み取り、除外対象を除いた file manifest と target preview を保存します。`/workspace/export-plans/:exportPlanId/approvals` と `/workspace/export-plans/:exportPlanId/apply` は original requester の明示承認後に、設定済み `EXPORT_TARGETS` の target へ file copy を実行します。truncated plan は incomplete export を避けるため approval / apply の両方で拒否します。
 `/tasks/:taskId/generate-answer` は ask/plan task 用に read-only sandbox の Codex turn を開始し、回答本文を task log に保存します。
 `/tasks/:taskId/generate-proposal` は read-only sandbox の Codex turn を開始し、承認前の実装方針 proposal を保存します。
 `/tasks/:taskId/proposals/:proposalId/run-implementation` は承認済み proposal の task prompt を Codex writable turn に渡して実装を依頼します。
